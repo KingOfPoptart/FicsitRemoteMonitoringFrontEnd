@@ -357,12 +357,15 @@ class History:
     def add_power(self, groups):
         r = lambda v: round(v or 0, 2)
         with self.lock:
-            last = self.power[-1][1] if self.power else {}
+            last = next((row for _, row in reversed(self.power) if row), {})
         # a grid that was producing a moment ago and now reads all zeros (no fuse) is a glitch - FRM sometimes
         # returns an empty reading while the server is busy; a real outage shows as a tripped fuse instead
         groups = [g for g in groups if not (str(g["CircuitGroupID"]) in last and last[str(g["CircuitGroupID"])][2] > 0
                   and not g.get("FuseTriggered") and not any(g.get(k) for k in ("PowerProduction", "PowerConsumed", "PowerCapacity")))]
         if not groups:
+            with self.lock:
+                self.power.append([round(time.time()), {}])
+                self.trim()
             return
         row = {str(g["CircuitGroupID"]): [r(g["PowerProduction"]), r(g["PowerConsumed"]), r(g["PowerCapacity"]),
                                           r(g["PowerMaxConsumed"]), r(g["BatteryPercent"]), r(g["BatteryInput"]),
@@ -443,11 +446,46 @@ class History:
         return [rows[int(i * step):int((i + 1) * step)] for i in range(max_points)], step
 
     def power_json(self, mins):
+        now = time.time()
+        cut = now - mins * 60 - POWER_EVERY_S * 4
         with self.lock:
-            rows, step = self.window(self.power, mins)
+            raw = [s for s in self.power if s[0] >= cut]
+            rows, step = self.window(raw, mins)
+        coverage = {"all": [], "groups": {}}
+        def extend(spans, t, connected=True):
+            if connected and spans and t - spans[-1][1] <= POWER_EVERY_S * 3.5:
+                spans[-1][1] = t
+            else:
+                spans.append([t, t])
+        previous = {}
+        for t, row in raw:
+            if row:
+                extend(coverage["all"], t, bool(previous))
+            for k in row:
+                extend(coverage["groups"].setdefault(k, []), t, k in previous)
+            previous = row
+        for spans in [coverage["all"], *coverage["groups"].values()]:
+            for span in spans:
+                span[0] -= POWER_EVERY_S / 2
+                span[1] += POWER_EVERY_S / 2
+        if raw and raw[-1][1] and coverage["all"] and now - coverage["all"][-1][1] <= POWER_EVERY_S * 3.5:
+            coverage["all"][-1][1] = max(coverage["all"][-1][1], now + POWER_EVERY_S)
+        if raw and raw[-1][1]:
+            for k, spans in coverage["groups"].items():
+                if k in raw[-1][1] and spans and now - spans[-1][1] <= POWER_EVERY_S * 3.5:
+                    spans[-1][1] = max(spans[-1][1], now + POWER_EVERY_S)
         if step != 1:   # average each bucket; fuse = tripped at any point in it
             merged = []
-            for b in rows:
+            buckets = []
+            for bucket in rows:
+                buckets.append([])
+                for sample in bucket:
+                    if (buckets[-1] and (sample[0] - buckets[-1][-1][0] > POWER_EVERY_S * 3.5
+                                         or sample[1].keys() != buckets[-1][-1][1].keys()
+                                         or not sample[1] or not buckets[-1][-1][1])):
+                        buckets.append([])
+                    buckets[-1].append(sample)
+            for b in buckets:
                 keys = set().union(*(s[1].keys() for s in b))
                 row = {}
                 for k in keys:
@@ -464,7 +502,8 @@ class History:
                                           ("prod", "cons", "cap", "max", "batt", "battIn", "battOut", "fuse", "battCap")})
                 for f, x in zip(g, v):
                     g[f][i] = x
-        return {"session": self.session, "interval": POWER_EVERY_S * step, "t": [r[0] for r in rows], "groups": groups}
+        return {"session": self.session, "interval": POWER_EVERY_S * step, "t": [r[0] for r in rows], "groups": groups,
+                "coverage": coverage}
 
     def prod_json(self, mins):
         with self.lock:
@@ -1109,9 +1148,13 @@ def recorder():
     while True:
         t0 = time.monotonic()
         try:
-            if "getSessionInfo" not in BLOCKED:
-                HIST.check_session(frm_json("getSessionInfo", 30, live=True).get("SessionName"))
-            HIST.add_power(frm_json("getPower", live=True))
+            try:
+                if "getSessionInfo" not in BLOCKED:
+                    HIST.check_session(frm_json("getSessionInfo", 30, live=True).get("SessionName"))
+                HIST.add_power(frm_json("getPower", live=True))
+            except Exception:
+                HIST.add_power([])
+                raise
             if t0 - last_prod >= PROD_EVERY_S:
                 last_prod = t0
                 fac, ext, gens = frm_json("getFactory", live=True), frm_json("getExtractor", live=True), frm_json("getGenerators", live=True)
