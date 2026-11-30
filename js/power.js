@@ -548,13 +548,13 @@ const Power = (() => {
   // ---- markup + events ---------------------------------------------------------------------------
   function init() {
     root.innerHTML = `<div class="mt-left">
-      <div class="toolbar"><div class="seg-group" id="wGridGroup"><span class="lbl">Grid</span><span id="wGrids"></span></div>
-        <div class="seg-group right"><span class="lbl">History</span><span id="wRange"></span></div></div>
+      <div class="toolbar"><div class="seg-group" id="wGridGroup"><span class="lbl">Grid</span><span id="wGrids"></span></div></div>
       <div class="banner bad" id="wFuse"></div>
       <div class="tiles compact" id="wTiles"></div>
       <div class="pgrid">
         <div class="pcol">
-          <section class="card w-chart" id="wChartCard"><div class="card-head"><h2>Power &amp; batteries</h2><span class="hint">like the in-game power graph · hover for values</span></div>
+          <section class="card w-chart" id="wChartCard"><div class="card-head"><h2>Power &amp; batteries</h2><span class="hint">like the in-game power graph · hover for values</span>
+              <div class="seg-group right"><span id="wRange"></span></div></div>
             <div class="w-pb"><div class="w-graphs"><div id="wChart"></div><div id="wBatt"></div></div><div class="w-battpanel" id="wBattPanel"></div></div></section>
           <section class="card w-gens" id="wGensCard"><div class="card-head"><h2>Generators &amp; switches</h2><span class="hint" id="wUnitCount"></span>
               <button class="b" id="wUnitClear">Clear filters</button></div>
