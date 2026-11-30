@@ -22,8 +22,22 @@ const Power = (() => {
   const saveUi = () => { try { localStorage.setItem("pw.ui2", JSON.stringify(ui)); } catch {} };
   let chart, battChart, unitTable, map, selGen = null, selSw = null, sideShown = null;
   let hideGridTip = () => {}, refreshGridTip = () => {};
+  let tilePointer = null;
   const root = $("tab-power");
   const mw = v => `${v < 0 ? "−" : ""}${fmtNum(Math.abs(v), Math.abs(v) < 100 ? 1 : 0)} <small>MW</small>`;
+
+  function hideTileTip() {
+    tilePointer = null;
+    if (cargoPop.dataset.powerTile) { delete cargoPop.dataset.powerTile; hideCargoPop(); }
+  }
+  function refreshTileTip() {
+    if (!tilePointer) return;
+    const tile = document.elementFromPoint(tilePointer.x, tilePointer.y)?.closest("#wTiles .tile");
+    if (!tile || root.hidden) return hideTileTip();
+    const lines = tile.dataset.tip.split("\n").map(line => Pop.note(esc(line), line.startsWith("⚠") ? (tile.classList.contains("bad") ? "bad-text" : "warn-text") : "")).join("");
+    cargoPop.dataset.clip = ""; cargoPop.dataset.powerTile = "1";
+    showPopAt(Pop.head(tile.querySelector(".t-label").textContent.trim()) + lines + Pop.note(esc(tile.dataset.action)), tilePointer.x, tilePointer.y);
+  }
 
   // ---- data ----------------------------------------------------------------------------------
   // the selected grid, or (All grids) every grid added together; batteries weighted by capacity
@@ -285,20 +299,23 @@ const Power = (() => {
     const maxOver = !unk && g.PowerMaxConsumed > cap;
     const hasBatt = g.BatteryCapacity > 0;
     const flow = g.BatteryInput - g.BatteryOutput;
+    const consumptionTip = unk ? "Capacity not reported" : `${pct(load * 100)} of present capacity`;
+    const capacityTip = unk ? "No generators, and FRM reports 0" : g.PowerCapacity ? "Present capacity if every fuelled generator ran flat out" : "The generators' own capacity (FRM reports 0)";
+    const headroomTip = headroom == null ? "Unknown without capacity" : headroom >= 0 ? "Present capacity − present consumption" : hasBatt && g.BatteryPercent > 0 ? "⚠ over present capacity — batteries are covering it" : "⚠ over present capacity";
+    const maxTip = `${max ? `${pct(maxLoad * 100)} of` : "over"} max capacity${maxOver ? `\n⚠ ${fmtNum(g.PowerMaxConsumed - cap)} MW over present capacity if everything runs at once` : " if every machine ran at once"}`;
+    const batteryTip = !hasBatt ? "No Power Storage on this grid" : `${fmtNum(g.BatteryPercent / 100 * g.BatteryCapacity, 1)} MWh of ${fmtNum(g.BatteryCapacity)} MWh (${flow < -0.05 ? `draining ${fmtNum(-flow, 1)} MW · empty in ${g.BatteryTimeEmpty ?? ""}` : g.BatteryPercent >= 99.95 ? "full" : flow < 0.05 ? "idle" : flow > 0 ? `charging ${fmtNum(flow, 1)} MW · full in ${g.BatteryTimeFull ?? ""}` : `draining ${fmtNum(-flow, 1)} MW · empty in ${g.BatteryTimeEmpty ?? ""}`})`;
     $("wTiles").innerHTML = `
-      <div class="tile click" data-jump="wUseCard" title="Show what's using the power"><div class="t-label">Consumption</div><div class="t-val">${mw(g.PowerConsumed)}</div>
-        <div class="t-sub">${unk ? "capacity not reported" : `${bar(load, loadColor)}${pct(load * 100)} of present capacity`}</div></div>
-      <div class="tile click" data-jump="wGenCard" title="Show what's generating the power"><div class="t-label">Production</div><div class="t-val">${mw(g.PowerProduction)}</div><div class="t-sub">what generators put out now</div></div>
-      <div class="tile click" data-jump="wGensCard" title="Show every generator, with fuel and status"><div class="t-label">Capacity</div><div class="t-val">${unk ? `<span class="muted">–</span>` : mw(cap)}</div><div class="t-sub">${unk ? "no generators, and FRM reports 0" : g.PowerCapacity ? "present capacity if every fuelled generator ran flat out" : "the generators' own capacity (FRM reports 0)"}</div></div>
-      <div class="tile click${headroom < 0 ? " bad" : ""}" data-jump="wChartCard" title="Show power over time"><div class="t-label">Headroom</div><div class="t-val">${headroom == null ? `<span class="muted">–</span>` : mw(headroom)}</div>
-        <div class="t-sub">${headroom == null ? "unknown without capacity" : headroom >= 0 ? "present capacity − present consumption" : hasBatt && g.BatteryPercent > 0 ? `<span class="bad-text">⚠ over present capacity — batteries are covering it</span>` : `<span class="bad-text">⚠ over present capacity</span>`}</div></div>
-      <div class="tile click${maxOver ? " warn" : ""}" data-jump="wUseCard" title="Show max consumption by building type (lighter bars)"><div class="t-label">Max consumption</div><div class="t-val">${mw(g.PowerMaxConsumed)}</div>
-        <div class="t-sub">${bar(maxLoad, maxLoadColor)}${maxLoad === Infinity ? "over" : `${pct(maxLoad * 100)} of`} max capacity${maxOver ? `<br><span class="warn-text">⚠ ${fmtNum(g.PowerMaxConsumed - cap)} MW over present capacity if everything runs at once</span>` : " if every machine ran at once"}</div></div>
-      <div class="tile click" data-jump="wGensCard" title="Show every generator, with fuel and status"><div class="t-label">Max capacity</div><div class="t-val">${mw(max)}</div><div class="t-sub">theoretical maximum capacity of every connected generator</div></div>
-      <div class="tile click" data-jump="wChartCard" title="Show battery charge over time"><div class="t-label">Batteries</div>${hasBatt ? `<div class="t-val">${pct(g.BatteryPercent)} <small>of ${fmtNum(g.BatteryCapacity)} MWh</small></div>
-        <div class="t-sub">${bar(g.BatteryPercent / 100, "var(--s3)")}${flow < -0.05 ? `draining ${fmtNum(-flow, 1)} MW · empty in ${esc(g.BatteryTimeEmpty)}` : g.BatteryPercent >= 99.95 ? "full" : flow < 0.05 ? "idle" : flow > 0 ? `charging ${fmtNum(flow, 1)} MW · full in ${esc(g.BatteryTimeFull)}` : `draining ${fmtNum(-flow, 1)} MW · empty in ${esc(g.BatteryTimeEmpty)}`}</div>`
-        : `<div class="t-val muted">none</div><div class="t-sub">no Power Storage on this grid</div>`}</div>`;
-    const tot = k => groups.reduce((a, x) => a + x[k], 0);
+      <div class="tile click" data-jump="wUseCard" data-tip="${esc(consumptionTip)}" data-action="Click to show what's using the power"><div class="t-label">Consumption</div><div class="t-val">${mw(g.PowerConsumed)}</div>
+        ${unk ? "" : `<div class="t-sub">${bar(load, loadColor)}</div>`}</div>
+      <div class="tile click" data-jump="wGenCard" data-tip="What generators put out now" data-action="Click to show what's generating the power"><div class="t-label">Production</div><div class="t-val">${mw(g.PowerProduction)}</div></div>
+      <div class="tile click" data-jump="wGensCard" data-tip="${esc(capacityTip)}" data-action="Click to show every generator, with fuel and status"><div class="t-label">Capacity</div><div class="t-val">${unk ? `<span class="muted">–</span>` : mw(cap)}</div></div>
+      <div class="tile click${headroom < 0 ? " bad" : ""}" data-jump="wChartCard" data-tip="${esc(headroomTip)}" data-action="Click to show power over time"><div class="t-label">${headroom < 0 ? `<span class="bad-text">⚠</span> ` : ""}Headroom</div><div class="t-val">${headroom == null ? `<span class="muted">–</span>` : mw(headroom)}</div></div>
+      <div class="tile click${maxOver ? " warn" : ""}" data-jump="wUseCard" data-tip="${esc(maxTip)}" data-action="Click to show max consumption by building type (lighter bars)"><div class="t-label">${maxOver ? `<span class="warn-text">⚠</span> ` : ""}Max consumption</div><div class="t-val">${mw(g.PowerMaxConsumed)}</div>
+        <div class="t-sub">${bar(maxLoad, maxLoadColor)}</div></div>
+      <div class="tile click" data-jump="wGensCard" data-tip="Theoretical maximum capacity of every connected generator" data-action="Click to show every generator, with fuel and status"><div class="t-label">Max capacity</div><div class="t-val">${mw(max)}</div></div>
+      <div class="tile click" data-jump="wChartCard" data-tip="${esc(batteryTip)}" data-action="Click to show battery charge over time"><div class="t-label">Batteries</div>${hasBatt ? `<div class="t-val">${pct(g.BatteryPercent)}</div>
+        <div class="t-sub">${bar(g.BatteryPercent / 100, "var(--s3)")}</div>` : `<div class="t-val muted">none</div>`}</div>`;
+    if (tilePointer) requestAnimationFrame(refreshTileTip);    const tot = k => groups.reduce((a, x) => a + x[k], 0);
     $("statsPower").innerHTML = `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>MW used</span><span class="stat"><b>${fmtNum(tot("PowerCapacity"))}</b>MW capacity</span>` +
       (groups.length > 1 ? `<span class="stat"><b>${groups.length}</b>grids</span>` : "") +
       (groups.some(x => x.FuseTriggered) ? `<span class="stat" style="color:var(--bad)"><b>⚠</b>fuse tripped</span>` : "");
@@ -497,7 +514,7 @@ const Power = (() => {
 
   function render() {
     if (!loaded || !groups.length) {
-      if (loaded) $("wTiles").innerHTML = `<p class="muted">No power grids in this world yet.</p>`;
+      if (loaded) { hideTileTip(); $("wTiles").innerHTML = `<p class="muted">No power grids in this world yet.</p>`; }
       return;
     }
     const g = grid();
@@ -583,6 +600,9 @@ const Power = (() => {
     gridTip.addEventListener("pointerenter", () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = null; });
     gridTip.addEventListener("pointerleave", deferHideGridTip);
     root.addEventListener("keydown", e => { if (e.key === "Escape") hideGridTip(); });
+    $("wTiles").addEventListener("mousemove", e => { e.stopPropagation(); tilePointer = { x: e.clientX, y: e.clientY }; refreshTileTip(); });
+    $("wTiles").addEventListener("mouseleave", hideTileTip);
+    $("wTiles").addEventListener("click", hideTileTip);
     chart = new LineChart($("wChart"), { height: 260, unit: "MW", fill: true });
     battChart = new LineChart($("wBatt"), { height: 96, unit: "MWh", fmt: v => fmtNum(v, v < 100 ? 1 : 0), fill: true });
     const pillFor = r => { const st = unitStatus(r); return `<span class="pill" style="color:${st.color};background:color-mix(in srgb, ${st.color} 14%, transparent)" title="${st.title}">${st.label}</span>`; };
@@ -697,7 +717,7 @@ const Power = (() => {
       histTimer = histTimer || every(pollHistory, 5000);
       sinkTimer = sinkTimer || every(pollSinkValues, 300000);
     },
-    hide() { hideGridTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },
+    hide() { hideGridTip(); hideTileTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },
     gridLabel,
     selectGrid,
   };
