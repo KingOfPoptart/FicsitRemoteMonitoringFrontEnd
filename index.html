@@ -158,6 +158,8 @@
   .fill { display: inline-block; width: 40px; height: 6px; background: var(--line); border-radius: 3px;
           vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .fill i { display: block; height: 100%; background: var(--accent); }
+  #tab-inventory .iv-split { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  #tab-inventory .iv-split .fill { margin: 0; }
 
   .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 16px 0 8px; }
   .map-head h2 { margin: 0; font-size: 15px; }
@@ -388,6 +390,7 @@
     .sw-lift { display: inline-block; width: 10px; height: 10px; border-radius: 2px; outline: 1px solid #0d1013; flex: none; }
     .lg-tab .lg-nets, .lg-tab .lg-store { flex: 1; }
     .lg-tab .lg-row { flex: 0.75; min-height: 0; display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 12px; }
+    #tab-belts .lg-row { grid-template-columns: minmax(0, 1fr); }
     .lg-tab .hb.click { cursor: pointer; border-radius: 4px; } .lg-tab .hb.click:hover { background: #ffffff0d; }
     .lg-tab .lg-row > .card { margin: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 10px 12px; }
     .lg-tab table.dt tr.link, #tab-inventory table.dt tr.link { background: color-mix(in srgb, var(--accent) 7%, transparent); }   /* linked to the selected row in the other table */
@@ -462,6 +465,7 @@
     [data-rs-dir="h"] { display: flex !important; }
     [data-rs-dir="h"] > :not(.rs-h) { flex: 1 1 0; min-width: 0; }
     .lg-tab .lg-row > .lg-tiers { flex-grow: 0.8; } .lg-tab .lg-row > .lg-side { flex-grow: 1.2; }
+    #tab-belts .lg-row > .lg-tiers { flex-grow: 1; }
     #tab-inventory .pgrid > .pcol:last-child { flex-grow: 1.1; }
     .rs-h, .rs-map { touch-action: none; }
     .rs-h { display: block; flex: 0 0 var(--rs-gap, 12px); position: relative; z-index: 3; }

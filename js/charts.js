@@ -223,7 +223,7 @@ const pct = v => v == null || isNaN(v) ? "–" : `${Math.round(v)}%`;
 const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || "var(--accent)"}"></i></span>`;
 
 // sortable table with resizable columns — same header classes as the Vehicles table (sort-row, .rz handles).
-// cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW? (narrowest when fitting the panel),
+// cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
 //           filter? }] — a filter row under the headers, like the Vehicles table:
 //   filter: { text: row => string, placeholder? }                         search box (all words must match)
 //   filter: { value: row => string | string[], all?: () => [{ value, label?, group? }], label?: value => html, noun? }
@@ -232,7 +232,8 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 //   get?/set?: keep the filter's state outside the table (e.g. shared with tiles or toolbar buttons)
 // Options are counted against the other columns' filters. onFilter() is called after a filter changes.
 // Widths: measured from the content on first render, then fixed; drag a header edge to resize, double-click it
-// to fit the content. Sort and widths are remembered under storeKey.
+// to fit the content. fitContent columns don't share spare width and follow their current contents unless resized.
+// Sort and widths are remembered under storeKey.
 // virtual: only the rows in (and near) view are in the page, with spacers for the rest — for tables of thousands of
 // rows. Rows that aren't shown can't be found with querySelector: use reveal() to scroll to one.
 class DataTable {
@@ -347,8 +348,11 @@ class DataTable {
     this.measured = true;
   }
   applyWidths() {
-    const ws = settleWidths(this.cols.map(c => this.widths[c.key] || this.auto[c.key] || 100), this.el.clientWidth - 2,
-                            this.cols.findIndex(c => c.key === this.dragKey));
+    const ws = this.cols.map(c => this.widths[c.key] || (c.fitContent && this.fitWidths?.[c.key]) || this.auto[c.key] || 100);
+    const flexible = this.cols.map((c, i) => c.fitContent ? -1 : i).filter(i => i >= 0);
+    const available = this.el.clientWidth - 2 - ws.reduce((sum, w, i) => sum + (flexible.includes(i) ? 0 : w), 0);
+    const settled = settleWidths(flexible.map(i => ws[i]), available, flexible.findIndex(i => this.cols[i].key === this.dragKey));
+    flexible.forEach((i, j) => { ws[i] = settled[j]; });
     this.colgroup.innerHTML = ws.map(w => `<col style="width:${w}px">`).join("");
     this.table.style.width = ws.reduce((a, b) => a + b, 0) + "px";
     this.table.classList.add("fixed");
@@ -357,7 +361,7 @@ class DataTable {
     const i = this.cols.findIndex(c => c.key === key); if (i < 0) return;
     const probe = document.createElement("span");
     probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;display:inline-block;font:14px 'Segoe UI',system-ui,sans-serif";
-    document.body.appendChild(probe);
+    this.el.appendChild(probe);
     probe.innerHTML = this.head.children[i].innerHTML; let w = probe.offsetWidth + 30;
     for (const tr of this.body.children) if (tr.children[i]) { probe.innerHTML = tr.children[i].innerHTML; w = Math.max(w, probe.offsetWidth + 22); }
     probe.remove();
@@ -380,6 +384,13 @@ class DataTable {
       this.body.innerHTML = sorted.map(r => this.rowHtml(r)).join("") || `<tr><td colspan="${this.cols.length}" class="muted">${this.empty}</td></tr>`;
     }
     if (!this.measured && rows.length && this.el.clientWidth) this.measure();
+    if (this.measured && this.el.clientWidth && this.cols.some(c => c.fitContent && !this.widths[c.key])) {
+      this.table.classList.remove("fixed"); this.table.style.width = "max-content"; this.colgroup.innerHTML = "";
+      this.fitWidths = {};
+      [...this.head.children].forEach((th, i) => {
+        if (this.cols[i].fitContent) this.fitWidths[this.cols[i].key] = Math.ceil(th.getBoundingClientRect().width);
+      });
+    }
     if (this.measured) this.applyWidths();
     if (this.pickers) for (const p of this.pickers) p.refresh();
   }

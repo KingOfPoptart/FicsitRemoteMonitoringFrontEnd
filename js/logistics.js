@@ -1,9 +1,8 @@
 // Belts tab and Pipes tab: one builder, two tabs. Each shows its networks (worked out by server.py from what every
 // piece is plugged into) and the storage on that side - item storage (containers, boxes, Dimensional Depot
 // uploaders, crates) with the belts, fluid buffers with the pipes - linked: picking a network lights up its storage
-// and picking a storage lights up the networks into it. Beside one map, with pieces by tier under it, and the
-// Dimensional Depot (belts) or the pumps (pipes). The Pipes tab also shows head lift: pipes higher than whatever
-// pushes the fluid can reach.
+// and picking a storage lights up the networks into it. Beside one map, with pieces by tier and, for pipes, pumps.
+// The Pipes tab also shows head lift: pipes higher than whatever pushes the fluid can reach.
 "use strict";
 
 function makeNetTab(kind) {
@@ -103,15 +102,13 @@ function makeNetTab(kind) {
         <div class="t-sub">in ${nets.filter(n => n.open).length} networks · click to list them</div></div>`;
     const fullTile = (label, what) => `<div class="tile click${fullOn ? " on" : ""}" data-fill="Full" title="Show only ${what}"><div class="t-label">${label}</div><div class="t-val">${fmtNum(full)}</div><div class="t-sub">click to list them</div></div>`;
     if (BELT) {
-      const boxes = list.filter(s => s.kind === "items" || s.kind === "box"), cloud = Storage.cloud;
+      const boxes = list.filter(s => s.kind === "items" || s.kind === "box");
       const slots = boxes.reduce((a, s) => a + s.slots, 0), used = boxes.reduce((a, s) => a + s.used, 0);
-      const atLimit = cloud.filter(i => i.limit && i.amount >= i.limit).length, uploaders = list.filter(s => s.kind === "depot").length;
       return `
       <div class="tile"><div class="t-label">Conveyor belts</div><div class="t-val">${fmtNum(segs.length)}</div><div class="t-sub">${km(len)} in ${nets.length} networks</div></div>
       <div class="tile"><div class="t-label">Lifts, splitters &amp; mergers</div><div class="t-val">${fmtNum(Logistics.lifts.length)} <small>lifts</small></div><div class="t-sub">${fmtNum(c.splitters || 0)} splitters · ${fmtNum(c.mergers || 0)} mergers</div></div>
       ${openTile}
       <div class="tile"><div class="t-label">Storage containers &amp; boxes</div><div class="t-val">${fmtNum(boxes.length)}</div><div class="t-sub">${fmtNum(used)} of ${fmtNum(slots)} slots used${slots ? ` · ${Math.round(used / slots * 100)}%` : ""}</div></div>
-      <div class="tile"><div class="t-label">Dimensional Depot</div><div class="t-val">${fmtNum(cloud.length)} <small>items</small></div><div class="t-sub">${fmtNum(uploaders)} uploaders${atLimit ? ` · ${atLimit} items at the limit` : ""}</div></div>
       ${fullTile("Full storage", "storage with every slot used")}`;
     }
     const hl = Logistics.headlift, runs = (hl?.runs || []).filter(r => r.sev !== "ok"), badPumps = (hl?.pumps || []).filter(p => p.sev !== "ok");
@@ -130,24 +127,14 @@ function makeNetTab(kind) {
       ${fullTile("Full buffers", "fluid buffers that are full")}`;
   }
 
-  function under() {   // the two cards under the map
+  function under() {
     const segs = mySegs();
     const rows = TIERS.filter(t => segs.some(b => b.t === t)).map(t => { const n = segs.filter(b => b.t === t).length;
       return { label: `<span class="with-icon"><i class="sw-line" style="background:${COLOR[t]}"></i>Mk.${t} ${noun}s</span>`, value: n, text: `<b>${fmtNum(n)}</b>`, color: COLOR[t] }; });
     if (BELT) for (const t of TIERS) { const n = Logistics.lifts.filter(l => l.t === t).length;
       if (n) rows.push({ value: n, text: `<b>${fmtNum(n)}</b>`, color: BELT_COLOR[t], label: `<span class="with-icon"><i class="sw-lift" style="background:${BELT_COLOR[t]}"></i>Mk.${t} lifts</span>` }); }
     hbars($(id("Tiers")), rows);
-    if (BELT) {   // the depot: each item against its upload limit (bars are per item, since limits differ by stack size)
-      const cloud = Storage.cloud;
-      const depot = [...cloud].sort((a, b) => (b.limit ? b.amount / b.limit : 0) - (a.limit ? a.amount / a.limit : 0) || b.amount - a.amount || a.name.localeCompare(b.name));
-      $(id("Side")).innerHTML = depot.map(i => { const f = i.limit ? Math.min(1, i.amount / i.limit) : null;
-        return `<div class="hb"><div class="hb-label"><span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)}</span></div>
-          <div class="hb-track"><i style="width:${(f ?? 1) * 100}%;background:${f != null && f >= 1 ? "var(--warn)" : STORAGE_COLOR.depot}"></i></div>
-          <div class="hb-val"><b>${fmtNum(i.amount)}</b>${i.limit ? ` <span class="muted">/ ${fmtNum(i.limit)}</span>` : ""}</div></div>`; }).join("")
-        || `<div class="muted">Nothing uploaded yet.</div>`;
-      $(id("SideHint")).textContent = cloud.length ? `${cloud.length} items${cloud[0]?.limit ? " · stored / limit" : ""}` : "";
-      return;
-    }
+    if (BELT) return;
     // pumps: each one's head-lift gauge (how hard it's pushing, of where its flow stops) and flow; click = show it on the map
     const pumps = (Logistics.headlift?.pumps || []).filter(p => !p.valve && (!picked || p.n === picked))
       .sort((a, b) => (b.hl || 0) / (b.max || 1) - (a.hl || 0) / (a.max || 1) || b.flow - a.flow);
@@ -197,7 +184,7 @@ function makeNetTab(kind) {
             <div class="table-wrap dtw tall" id="${id("Store")}"></div></section>
           <div class="lg-row">
             <section class="card lg-tiers"><div class="card-head"><h2>By tier</h2><span class="hint">${BELT ? "pieces" : "pipe pieces"}</span></div><div class="card-body hbars" id="${id("Tiers")}"></div></section>
-            <section class="card lg-side"><div class="card-head"><h2>${BELT ? "Dimensional Depot" : "Pumps"}</h2><span class="hint" id="${id("SideHint")}"></span></div><div class="card-body hbars" id="${id("Side")}"></div></section>
+            ${BELT ? "" : `<section class="card lg-side"><div class="card-head"><h2>Pumps</h2><span class="hint" id="${id("SideHint")}"></span></div><div class="card-body hbars" id="${id("Side")}"></div></section>`}
           </div>
         </div>
       </div></div>

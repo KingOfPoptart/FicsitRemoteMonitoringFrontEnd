@@ -117,10 +117,9 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 ### Belts
 ![Belts](docs/screenshots/belts.png)
 - Every conveyor belt grouped into **networks** (belts that connect to each other; conveyor lifts are belt pieces that go up or down, so a line keeps going through them), and every item **storage** building: Storage Container, Industrial Storage Container, Personal / Medical / Hazard Storage Box (and the HUB's), Dimensional Depot Uploader and dismantle / death crate.
-- Totals: belts, lifts, splitters and mergers, unconnected ends, slots used across containers, depot items at their limit, and full storage (click those to list them).
+- Totals: belts, lifts, splitters and mergers, unconnected ends, slots used across containers, and full storage (click those to list them).
 - **Belt networks table**: what each network feeds (production, power), the buildings it connects (storage included), its length, pieces, lifts, tier mix and bottleneck (the slowest tier, lifts included), and open ends. **Storage table**: type, contents, slots used, amount stored and the belts into it.
 - The two are **linked**: click a network (in the table or on the map) and the storage it reaches is pinned to the top of the Storage table and ringed on the map; click a storage and the belts into it are pinned and drawn on the map. Every column of both tables has a filter, and the map follows them.
-- Under the tables: belt and lift pieces by tier, and every **Dimensional Depot** item against its limit (an uploader counts as full only when the depot can't take any more of its item).
 - Lifts are drawn as small squares in their belt tier's colour with a ↕, on top of the belts.
 
 ### Pipes

@@ -19,6 +19,7 @@ const InventoryTab = (() => {
   const fillOf = r => !r.amount ? "Empty" : r.limit && r.amount >= r.limit ? "At Limit" : "Partly Full";
   const frac = r => r.limit ? Math.min(1, r.amount / r.limit) : 0;
   const itemCell = r => `<span class="with-icon">${icon(r.name, "icon sm")}${esc(r.name)}</span>`;
+  const stacksCell = r => `<span class="iv-split"><b>${fmtNum(stacks(r))}</b><span class="muted sub">× ${fmtNum(r.stack)}</span></span>`;
   const other = n => n ? fmtNum(n) : `<span class="muted">–</span>`;
   const rowClass = (r, t) => r.name !== picked ? "" : pickedIn === t ? "sel" : "link";
 
@@ -87,8 +88,8 @@ const InventoryTab = (() => {
         cell: r => `<span class="with-icon" title="${r.online ? "Online" : "Offline"}"><i class="sw" style="background:${r.online ? "var(--ok)" : "var(--muted)"}"></i>${esc(r.player)}</span>` },
       { key: "name", label: "Item", minW: 160, val: r => r.name, filter: itemFilter, cell: itemCell },
       { key: "amount", label: "Amount", num: true, minW: 76, val: r => r.amount, cell: r => fmtNum(r.amount) },
-      { key: "stacks", label: "Stacks", num: true, minW: 66, title: "Inventory slots it takes: amount ÷ stack size, rounded up", val: stacks,
-        cell: r => `${fmtNum(stacks(r))} <span class="muted sub">× ${fmtNum(r.stack)}</span>` },
+      { key: "stacks", label: "Stacks", num: true, fitContent: true, minW: 66, title: "Inventory slots it takes: amount ÷ stack size, rounded up", val: stacks,
+        cell: stacksCell },
       { key: "depot", label: "Depot", num: true, minW: 70, title: "How many of this item the Dimensional Depot holds", val: r => r.depot,
         filter: { value: r => r.depot ? "In The Depot" : "Not In The Depot", noun: "", all: () => [{ value: "In The Depot" }, { value: "Not In The Depot" }], ord: true },
         cell: r => other(r.depot) },
@@ -100,12 +101,12 @@ const InventoryTab = (() => {
       { key: "amount", label: "Stored", num: true, minW: 76, val: r => r.amount, cell: r => fmtNum(r.amount) },
       { key: "limit", label: "Limit", num: true, minW: 70, title: "Most the depot keeps of this item; uploads stop there", val: r => r.limit || 0,
         cell: r => r.limit ? fmtNum(r.limit) : `<span class="muted">–</span>` },
-      { key: "fill", label: "Fill", num: true, minW: 104, title: "Stored against the limit", val: frac,
+      { key: "fill", label: "Fill", num: true, fitContent: true, minW: 104, title: "Stored against the limit", val: frac,
         filter: { value: fillOf, noun: "", get: () => ui.fill, set: v => { ui.fill = v; saveUi(); },
                   all: () => FILLS.map(v => ({ value: v, label: `<i class="sw" style="background:${FILL_COLOR[v]}"></i> ${v}` })), ord: true },
-        cell: r => r.limit ? `<span class="nowrap">${bar(frac(r), fillOf(r) === "At Limit" ? "var(--warn)" : "var(--s1)")} ${Math.round(frac(r) * 100)}%</span>` : `<span class="muted">–</span>` },
-      { key: "stacks", label: "Stacks", num: true, minW: 66, title: "Stored ÷ stack size, rounded up", val: stacks,
-        cell: r => `${fmtNum(stacks(r))} <span class="muted sub">× ${fmtNum(r.stack)}</span>` },
+        cell: r => r.limit ? `<span class="iv-split">${bar(frac(r), fillOf(r) === "At Limit" ? "var(--warn)" : "var(--s1)")}<span>${Math.round(frac(r) * 100)}%</span></span>` : `<span class="muted">–</span>` },
+      { key: "stacks", label: "Stacks", num: true, fitContent: true, minW: 66, title: "Stored ÷ stack size, rounded up", val: stacks,
+        cell: stacksCell },
       { key: "carried", label: "Carried", num: true, minW: 76, title: "How many of this item players are carrying right now", val: r => r.carried,
         filter: { value: r => r.carried ? "Carried" : "Not Carried", noun: "", all: () => [{ value: "Carried" }, { value: "Not Carried" }], ord: true },
         cell: r => other(r.carried) },
