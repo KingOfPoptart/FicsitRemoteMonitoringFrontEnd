@@ -424,10 +424,11 @@ const Storage = {
                fill: x.FlowFill || 0, drain: x.FlowDrain || 0, frac: x.Capacity ? Math.min(1, (x.Content || 0) / x.Capacity) : 0,
                items: x.Fluid && x.Content > 0.01 ? [{ name: x.Fluid, amount: x.Content, fluid: true }] : [] }; };
     const crate = x => { const list = items(x.Inventory);
-      return { id: x.ID, cls: "crate", type: x.Type === "Death Crate" ? "Death Crate" : "Dismantle Crate", kind: "crate", loc: x.location, items: list,
+      return { id: x.ID, cls: "crate", type: x.Type === "Death Crate" ? "Death Crate" : "Dismantle Crate", kind: "crate",
+               loc: x.location ?? x.features?.geometry?.coordinates, items: list,
                slots: 0, used: used(list), frac: 0 }; };
     this.hasBuffers = !!ok(f);
-    this.list = [...(ok(s) || []).map(box), ...(ok(f) || []).map(tank), ...(ok(c) || []).filter(x => x.location).map(crate)].filter(x => x.loc);
+    this.list = [...(ok(s) || []).map(box), ...(ok(f) || []).map(tank), ...(ok(c) || []).map(crate)].filter(x => x.loc);
     this.byId = new Map(this.list.map(x => [x.id, x]));
     this.cloud = (ok(d) || []).map(i => ({ name: i.Name, amount: i.Amount, stack: i.MaxAmount, limit: i.Limit }));
     this.loaded = true;
