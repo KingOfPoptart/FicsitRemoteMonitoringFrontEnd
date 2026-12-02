@@ -340,7 +340,7 @@
   @media (min-width: 900px) { .break-cols { grid-template-columns: 1fr 1fr; } }
   .flash { animation: flash 1.6s ease-out; }
   /* desktop: tabs marked .onescreen fit the window; each panel scrolls inside itself */
-  @media (min-width: 1200px) and (hover: hover) and (pointer: fine) {
+  @media (min-width: 1200px) {
     .tab.onescreen:not([hidden]) { display: flex; flex-direction: column; height: calc(100vh - var(--hdr, 58px)); padding-bottom: 12px; }
     .onescreen .toolbar { margin-bottom: 8px; }
     .onescreen .banner.bad { flex: none; }
@@ -442,8 +442,8 @@
   .p-detail:not(.xp-on) .lc .lc-box { height: 150px; flex: none; }   /* item chart: fixed height unless expanded */
 
   /* every tab with a map: on desktop the map is a full-height column on the right, the same place and size on every
-     tab (so changing tabs doesn't move it); everything else is in the column on the left. Phones: map below. */
-  @media (min-width: 1200px) and (hover: hover) and (pointer: fine) {
+     tab (so changing tabs doesn't move it); everything else is in the column on the left. Narrow windows: map below. */
+  @media (min-width: 1200px) {
     :root { --mapw: clamp(480px, 40vw, 1300px); }
     main.tab.maptab:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) var(--mapw); grid-template-rows: minmax(0, 1fr);
       gap: 14px; align-items: stretch; height: calc(100vh - var(--hdr, 58px)); padding-bottom: 12px; }
@@ -457,7 +457,7 @@
   }
   /* resizable panels (js/resize.js): a handle sits in each gap; desktop only */
   .rs-h, .rs-map { display: none; }
-  @media (min-width: 1200px) and (hover: hover) and (pointer: fine) {
+  @media (min-width: 1200px) {
     [data-rs-dir] { gap: 0 !important; }
     [data-rs-dir="h"] { display: flex !important; }
     [data-rs-dir="h"] > :not(.rs-h) { flex: 1 1 0; min-width: 0; }
@@ -604,8 +604,8 @@
   .hb-track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; }
   .hb-val { white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; min-width: 110px; }
   @media (max-width: 600px) { .hb { grid-template-columns: 1fr auto; } .hb-track { grid-column: 1 / -1; grid-row: 2; } }
-  /* desktop (wide screen + mouse): map sits to the right of the table; phones/tablets keep it below */
-  @media (min-width: 1200px) and (hover: hover) and (pointer: fine) {
+  /* desktop (wide viewport): map sits to the right of the table; narrow windows keep it below */
+  @media (min-width: 1200px) {
     #tab-vehicles[hidden] { display: none; }
     .table-wrap { max-height: calc(100vh - 110px); }
     /* Vehicles and Overview fill the window height too (table / map stretch to the bottom) */
