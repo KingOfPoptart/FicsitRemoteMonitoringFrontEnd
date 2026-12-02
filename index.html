@@ -839,7 +839,10 @@ function fromDrone(d) {
   const portStatus = port?.DroneStatus || "";
   const speed = typeof d.FlyingSpeed === "number" ? d.FlyingSpeed : null;
   const flying = speed > 1;
-  let status = DRONE_STATUS[portStatus] === "error" ? "error" : flying ? "moving" : DRONE_STATUS[portStatus] || "stopped";
+  // Cannot Unload while idle at the home port (dockedAt's 25 m, and that port is the nearest) is a full buffer. In the air or at the other port it stays an error.
+  const homeD = port?.location && d.location ? Math.hypot(d.location.x - port.location.x, d.location.y - port.location.y) : Infinity;
+  const atHome = !flying && homeD < 2500 && nearestStation({ air: true, loc: d.location }).name === port.Name;
+  let status = portStatus === "Cannot Unload" && atHome ? "stopped" : DRONE_STATUS[portStatus] === "error" ? "error" : flying ? "moving" : DRONE_STATUS[portStatus] || "stopped";
   const dest = d.CurrentDestination && d.CurrentDestination !== "No Destination" ? d.CurrentDestination : "";
   const stops = [d.HomeStation, d.HasPairedStation ? d.PairedStation : null].filter(Boolean);
   const inv = (d.Inventory || []).filter(i => i.Amount > 0);
@@ -1377,7 +1380,7 @@ function vehicleWhy(v) {
       const fuel = (port?.FuelInventory || []).filter(i => i.Amount > 0);
       return Pop.why("bad", `Not enough fuel: home port has ${fuel.length ? fuel.map(i => `${fmtNum(i.Amount)} ${esc(i.Name)}`).join(", ") : "none"}`);
     }
-    if (v.error === "Cannot Unload") return Pop.why("bad", `Can't unload: ${esc(v.dest || port?.PairedStation || "the other port")} is full`);
+    if (v.status === "error" && v.error === "Cannot Unload") return Pop.why("bad", `Can't unload: ${esc(v.dest || port?.PairedStation || "the other port")} is full`);
     return "";
   }
   if (v.status === "error") return Pop.why("bad", esc(trainErr(v.error) || v.error));
