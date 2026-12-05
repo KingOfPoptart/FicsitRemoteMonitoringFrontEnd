@@ -69,6 +69,28 @@ const Pop = {
 // Players on any map: MapView({ players: true }) adds this layer, and one shared poll keeps every such map updated.
 const PLAYER_COLOR = "#22d3ee";   // cyan: nothing else on the maps uses it
 const playerLayer = () => ({ key: "players", group: "People", label: "Players", color: PLAYER_COLOR, size: 6, shape: "player", top: true });
+const cavesLayer = () => ({ key: "caves", group: "World", label: "Caves", swatch: "background:#f2c14e;width:9px;height:9px",
+  count: () => CAVES.length });
+function drawCaves(mv) {
+  const { ctx } = mv, width = Math.max(0.8, 1.2 * Math.sqrt(mv.view.s / 0.3));
+  ctx.lineWidth = width; ctx.strokeStyle = "#f2c14e"; ctx.fillStyle = "rgba(242,193,78,.12)";
+  for (const cave of CAVES) {
+    const points = cave.ip || (cave.ip = cave.points.map(([x, y]) => worldToImg(x, y)));
+    if (points.length < 3) continue;
+    ctx.beginPath();
+    points.forEach((p, i) => { const s = mv.toScreen(p); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    for (const entrance of cave.entrances) {
+      if (entrance.length < 2) continue;
+      ctx.beginPath();
+      entrance.forEach(([x, y], i) => {
+        const s = mv.toScreen(worldToImg(x, y));
+        i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y);
+      });
+      ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+}
 // Every map can show everything (one Layers menu with every kind of thing); each kind comes from a shared source that
 // fetches only while it's needed: a tab that uses its data is open (src.need() from that tab), or a map on the open
 // tab has one of its layers switched on (see every() in poll.js). Switching a layer on fetches it at once.
@@ -689,7 +711,7 @@ class MapView {
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
     const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles" }, ...networkLayers(),
-                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
+                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(), cavesLayer(),
                     ...hypertubeLayers(opts.hypertubes), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
@@ -1155,6 +1177,7 @@ class MapView {
       ctx.fillStyle = `rgba(10,12,16,${this.opts.dim ?? 0.45})`; ctx.fillRect(0, 0, r.width, r.height);
     }
     const under = () => {   // lines and the tab's own drawing, under the markers
+      if (this.isOn("caves")) { ctx.save(); drawCaves(this); ctx.restore(); }
       if (this.opts.powerNet) { ctx.save(); drawPowerLines(this, this.opts.powerNet); ctx.restore(); }
       if (this.opts.logistics) { ctx.save(); drawLogistics(this, this.opts.logistics, this.opts.highlight?.(), this.hoverNet); ctx.restore(); }   // under everything else
       if (this.opts.hypertubes) { ctx.save(); drawHypertubes(this, this.opts.hypertubes); ctx.restore(); }
