@@ -227,10 +227,10 @@ function makeNetTab(kind) {
         filter: { value: r => r.items.map(i => i.name), noun: BELT ? "items" : "fluids", label: v => icon(v, "icon sm") + esc(v) },
         cell: r => r.items.length ? r.items.slice(0, 3).map(i => `<span class="with-icon">${icon(i.name, "icon sm")}${fmtNum(i.amount, i.fluid ? 1 : 0)}${i.fluid ? " m³" : ""} ${esc(i.name)}</span>`).join("<br>") +
                    (r.items.length > 3 ? `<br><span class="muted sub">+${r.items.length - 3} more</span>` : "") : `<span class="muted">empty</span>` },
-      { key: "fill", label: "Fill", num: true, minW: 104, title: BELT ? "Slots used" : "How much of the tank is full", val: r => r.kind === "crate" ? -1 : r.frac,
+      { key: "fill", label: "Fill", num: true, fitContent: true, minW: 104, title: BELT ? "Slots used" : "How much of the tank is full", val: r => r.kind === "crate" ? -1 : r.frac,
         filter: { value: fillOf, noun: "", get: () => ui.fill, set: v => { ui.fill = v; saveUi(); },
                   all: () => FILLS.map(v => ({ value: v, label: `<i class="sw" style="background:${FILL_COLOR[v]}"></i> ${v}` })), ord: true },
-        cell: r => r.kind === "crate" ? `<span class="muted">–</span>` : `<span class="nowrap">${bar(r.frac, fillOf(r) === "Full" ? "var(--warn)" : "var(--s1)")} ${Math.round(r.frac * 100)}%</span>` },
+        cell: r => r.kind === "crate" ? `<span class="muted">–</span>` : `<span class="cell-split">${bar(r.frac, fillOf(r) === "Full" ? "var(--warn)" : "var(--s1)")}<span>${Math.round(r.frac * 100)}%</span></span>` },
       { key: "stored", label: "Stored", num: true, minW: 120, val: r => BELT ? r.used : r.content,
         filter: { text: r => storageFill(r), placeholder: BELT ? "e.g. slots" : "e.g. m³" }, cell: r => storageFill(r) },
       ...(BELT ? [] : [{ key: "flow", label: "Flow", num: true, minW: 120, title: "Filling / draining, m³ per minute", val: r => r.fill - r.drain,

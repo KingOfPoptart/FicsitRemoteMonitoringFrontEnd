@@ -158,8 +158,9 @@
   .fill { display: inline-block; width: 40px; height: 6px; background: var(--line); border-radius: 3px;
           vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .fill i { display: block; height: 100%; background: var(--accent); }
-  #tab-inventory .iv-split { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  #tab-inventory .iv-split .fill { margin: 0; }
+  .cell-split { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .cell-split .fill { flex: none; margin: 0; }
+  .cell-bar { display: block; text-align: left; }
 
   .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 16px 0 8px; }
   .map-head h2 { margin: 0; font-size: 15px; }
@@ -943,8 +944,8 @@ const COLS = [
   { key: "cargo", label: "Cargo", cls: "cargo", val: v => cargoText(v), cell: v => esc(cargoText(v)) || `<span class="muted">empty</span>`,
     filter: { kind: "multi", all: "Any cargo", unit: "selected", search: true, modes: true, modeLabel: "Carrying", searchLabel: "Find item…",
       options: cargoOptions, getMany: v => [v.items.length ? "__loaded" : "__empty", ...v.items.map(i => i.name)] } },
-  { key: "fill", label: "Fill", num: true, val: v => v.fill,
-    cell: v => `<span class="fill"><i style="width:${(v.fill * 100).toFixed(0)}%"></i></span>${(v.fill * 100).toFixed(0)}%`,
+  { key: "fill", label: "Fill", num: true, fitContent: true, val: v => v.fill,
+    cell: v => `<span class="cell-split"><span class="fill"><i style="width:${(v.fill * 100).toFixed(0)}%"></i></span><span>${(v.fill * 100).toFixed(0)}%</span></span>`,
     filter: { kind: "select", all: "Any", options: () => [{ value: "empty", label: "Empty" }, { value: "partial", label: "Partial" }, { value: "full", label: "Full" }],
       test: (v, q) => fillBucket(v) === q } },
   { key: "near", label: "Nearest", title: "Nearest station", val: v => nearestStation(v).name,
@@ -1013,8 +1014,11 @@ const MAX_AUTO_W = 320, MIN_W = 48;
 let resizingKey = null;   // column whose edge is being dragged (spare width goes elsewhere meanwhile)
 function applyWidths() {
   const cs = cols();
-  const ws = settleWidths(cs.map(c => userWidths[c.key] || autoWidths[c.key] || 100), $("tableWrap").clientWidth - 2,
-                          cs.findIndex(c => c.key === resizingKey));
+  const ws = cs.map(c => userWidths[c.key] || autoWidths[c.key] || 100);
+  const flexible = cs.map((c, i) => c.fitContent ? -1 : i).filter(i => i >= 0);
+  const available = $("tableWrap").clientWidth - 2 - ws.reduce((sum, w, i) => sum + (flexible.includes(i) ? 0 : w), 0);
+  const settled = settleWidths(flexible.map(i => ws[i]), available, flexible.findIndex(i => cs[i].key === resizingKey));
+  flexible.forEach((i, j) => { ws[i] = settled[j]; });
   $("colgroup").innerHTML = cs.map((c, i) => `<col data-col="${c.key}" style="width:${ws[i]}px">`).join("");
   $("table").style.width = ws.reduce((a, b) => a + b, 0) + "px";
   $("table").classList.add("fixed");
@@ -1033,6 +1037,9 @@ function layoutColumns() {
   t.classList.remove("fixed"); t.classList.add("measuring"); t.style.width = "auto"; $("colgroup").innerHTML = "";
   for (const th of $("sortRow").children)
     autoWidths[th.dataset.key] = Math.min(MAX_AUTO_W, Math.max(MIN_W, MIN_COL_W[th.dataset.key] || 0, th.offsetWidth));
+  t.style.width = "max-content";
+  for (const th of $("sortRow").children) if (COLS.find(c => c.key === th.dataset.key)?.fitContent)
+    autoWidths[th.dataset.key] = Math.ceil(th.getBoundingClientRect().width);
   t.classList.remove("measuring");
   const keys = cols().map(c => c.key), avail = $("tableWrap").clientWidth - 2;
   const total = () => keys.reduce((a, k) => a + (userWidths[k] || autoWidths[k]), 0);

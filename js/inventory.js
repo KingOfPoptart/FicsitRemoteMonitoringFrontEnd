@@ -19,7 +19,7 @@ const InventoryTab = (() => {
   const fillOf = r => !r.amount ? "Empty" : r.limit && r.amount >= r.limit ? "At Limit" : "Partly Full";
   const frac = r => r.limit ? Math.min(1, r.amount / r.limit) : 0;
   const itemCell = r => `<span class="with-icon">${icon(r.name, "icon sm")}${esc(r.name)}</span>`;
-  const stacksCell = r => `<span class="iv-split"><b>${fmtNum(stacks(r))}</b><span class="muted sub">× ${fmtNum(r.stack)}</span></span>`;
+  const stacksCell = r => `<span class="cell-split"><b>${fmtNum(stacks(r))}</b><span class="muted sub">× ${fmtNum(r.stack)}</span></span>`;
   const other = n => n ? fmtNum(n) : `<span class="muted">–</span>`;
   const rowClass = (r, t) => r.name !== picked ? "" : pickedIn === t ? "sel" : "link";
 
@@ -104,7 +104,7 @@ const InventoryTab = (() => {
       { key: "fill", label: "Fill", num: true, fitContent: true, minW: 104, title: "Stored against the limit", val: frac,
         filter: { value: fillOf, noun: "", get: () => ui.fill, set: v => { ui.fill = v; saveUi(); },
                   all: () => FILLS.map(v => ({ value: v, label: `<i class="sw" style="background:${FILL_COLOR[v]}"></i> ${v}` })), ord: true },
-        cell: r => r.limit ? `<span class="iv-split">${bar(frac(r), fillOf(r) === "At Limit" ? "var(--warn)" : "var(--s1)")}<span>${Math.round(frac(r) * 100)}%</span></span>` : `<span class="muted">–</span>` },
+        cell: r => r.limit ? `<span class="cell-split">${bar(frac(r), fillOf(r) === "At Limit" ? "var(--warn)" : "var(--s1)")}<span>${Math.round(frac(r) * 100)}%</span></span>` : `<span class="muted">–</span>` },
       { key: "stacks", label: "Stacks", num: true, fitContent: true, minW: 66, title: "Stored ÷ stack size, rounded up", val: stacks,
         cell: stacksCell },
       { key: "carried", label: "Carried", num: true, minW: 76, title: "How many of this item players are carrying right now", val: r => r.carried,
