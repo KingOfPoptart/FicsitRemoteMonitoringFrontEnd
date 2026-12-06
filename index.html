@@ -732,7 +732,7 @@ const PATH_COLOR = { vehicle: "rgba(240,244,250,.85)", cart: "#d8b48a" };
 let vehicles = [];
 let truckStations = [], trainStations = [], dronePorts = [], paths = [], rails = [];
 const motion = new Map();   // id -> {fx,fy,tx,ty,frot,trot,t0}  (image px, canvas angle deg)
-const history = new Map();  // id -> recent world positions [{t,x,y,z}]
+const vehicleHistory = new Map();  // id -> recent world positions [{t,x,y,z}]
 let hoverId = null, followId = null;
 let sort = { key: "type", dir: 1 };   // type never changes, and ties fall back to vehicle ID, so rows stay put
 let hasSpeed = false;       // patched FRM reports autopilot speed (LocationSource field present)
@@ -766,10 +766,10 @@ const headingToCanvas = r => (r || 0) - 90;
 // "moving" when speed is known; else travelled > 2 m within the last 10 s
 const MOVE_WINDOW_MS = 10000, MOVE_MIN_CM = 200;
 function travelled(id, l) {
-  const now = Date.now(), h = history.get(id) || [];
+  const now = Date.now(), h = vehicleHistory.get(id) || [];
   h.push({ t: now, x: l.x, y: l.y, z: l.z });
   while (h.length && now - h[0].t > MOVE_WINDOW_MS) h.shift();
-  history.set(id, h);
+  vehicleHistory.set(id, h);
   return Math.max(...h.map(p => Math.hypot(l.x - p.x, l.y - p.y, l.z - p.z)));
 }
 
@@ -1314,7 +1314,7 @@ async function poll() {
       else { const c = interp(m, now); Object.assign(m, { fx: c.x, fy: c.y, frot: c.rot, tx: p.x, ty: p.y, trot: v.rot, t0: now }); }
     }
     const ids = new Set(next.map(v => v.id));
-    for (const id of [...motion.keys()]) if (!ids.has(id)) { motion.delete(id); history.delete(id); }
+    for (const id of [...motion.keys()]) if (!ids.has(id)) { motion.delete(id); vehicleHistory.delete(id); }
     vehicles = next;
 
     hasSpeed = wheeled.some(c => "LocationSource" in c) || trains.length > 0 || drones.length > 0;
