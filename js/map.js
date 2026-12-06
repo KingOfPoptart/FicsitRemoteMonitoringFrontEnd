@@ -1302,7 +1302,7 @@ class MapView {
     else ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
     ctx.fill(); ctx.stroke();
     if (p.iconName) {
-      const image = resourceIcon(p.iconName), size = rad * 1.5;
+      const image = resourceIcon(p.iconName), size = rad * 2;
       if (image.complete && image.naturalWidth) ctx.drawImage(image, s.x - size / 2, s.y - size / 2, size, size);
     }
     ctx.globalAlpha = 1;

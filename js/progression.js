@@ -205,12 +205,12 @@ const Progression = (() => {
     return `
       <h3>Collectibles found</h3>
       <div class="hbars">${COLLECTIBLES.map(c => { const ready = loaded && c.total != null, found = ready ? c.total - left(c.name) : 0;
-        return `<div class="hb${ui.node.includes(c.name) ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · select to find the ones still out there"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(c.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(c.name)} on the map"${ui.node.includes(c.name) ? " checked" : ""}></span><span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
+        return `<div class="hb${ui.node.includes(c.name) ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · click to select; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(c.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(c.name)} on the map"${ui.node.includes(c.name) ? " checked" : ""}></span><span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${ready && c.total ? found / c.total * 100 : 0}%;background:var(--s1)"></i></div>
           <div class="hb-val"${c.total == null && dropPodState === "unavailable" ? ' title="Drop-pod data unavailable"' : ""}>${ready ? `<b>${found}</b> <span class="muted">/ ${c.total}</span>` : c.total == null && dropPodState === "unavailable" ? "unavailable" : "…"}</div></div>`; }).join("")}</div>
       <h3>Resource nodes tapped · ${tapped} of ${nodes.length} <span class="muted sub">(incl. wells and geysers)</span></h3>
       <div class="hbars">${[...byRes.values()].sort((a, b) => b.tapped - a.tapped || a.name.localeCompare(b.name)).map(r =>
-        `<div class="hb${ui.node.includes(r.name) ? " on" : ""}" data-node="${esc(r.name)}" title="Select ${esc(r.name)} to show on the map"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(r.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(r.name)} on the map"${ui.node.includes(r.name) ? " checked" : ""}></span><span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
+        `<div class="hb${ui.node.includes(r.name) ? " on" : ""}" data-node="${esc(r.name)}" title="Click to select ${esc(r.name)}; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(r.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(r.name)} on the map"${ui.node.includes(r.name) ? " checked" : ""}></span><span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${r.tapped / r.n * 100}%;background:var(--s3)"></i></div>
           <div class="hb-val"><b>${r.tapped}</b> <span class="muted">/ ${r.n}</span></div></div>`).join("")}</div>`;
   }
@@ -256,7 +256,7 @@ const Progression = (() => {
     ]));
     // frame the map once the collectibles and nodes have loaded (players arrive first and would otherwise set the zoom)
     if (!framed && data.getArtifacts && data.getResourceNode) { framed = true; map.autoFit(() => ui.node.length ? map.fitEmphasis() : map.fit()); }
-    $("pgNodeFilter").innerHTML = ui.node.length ? `Showing: <b>${ui.node.map(esc).join(", ")}</b> <button class="b" data-clear-node>Show all</button>` : "select collectibles or resources to find them on the map";
+    $("pgNodeFilter").innerHTML = ui.node.length ? `Showing: <b>${ui.node.map(esc).join(", ")}</b> <button class="b" data-clear-node>Show all</button>` : "click to select; Ctrl/Cmd-click or use checkboxes for multiple";
   }
 
   function render() {
@@ -306,12 +306,15 @@ const Progression = (() => {
       else if (tipOn) { hideCargoPop(); tipOn = false; }
     });
     root.addEventListener("mouseleave", () => { if (tipOn) { hideCargoPop(); tipOn = false; } });
-    root.addEventListener("click", e => {
+    function selectNode(e) {
       const n = e.target.closest("[data-node]");
       const restoreFocus = n && e.target.matches('input[type="checkbox"]') ? n.dataset.node : null;
       if (n) {
         const name = n.dataset.node;
-        ui.node = ui.node.includes(name) ? ui.node.filter(v => v !== name) : [...ui.node, name];
+        const selected = ui.node.includes(name);
+        ui.node = restoreFocus || e.ctrlKey || e.metaKey
+          ? selected ? ui.node.filter(v => v !== name) : [...ui.node, name]
+          : selected && ui.node.length === 1 ? [] : [name];
         // make sure what was picked is visible: its collectible layer, or both node layers
         if (ui.node.includes(name)) { const col = COLLECTIBLES.find(c => c.name === name); map.setLayers(col ? { [COL_LAYER(col.name)]: true } : { free: true, tapped: true }); }
       }
@@ -321,6 +324,13 @@ const Progression = (() => {
       try { localStorage.setItem("pg.ui", JSON.stringify(ui)); } catch {}
       render();
       if (restoreFocus) [...root.querySelectorAll("[data-node]")].find(row => row.dataset.node === restoreFocus)?.querySelector("input").focus();
+    }
+    root.addEventListener("click", selectNode);
+    root.addEventListener("contextmenu", e => {
+      if (e.ctrlKey && e.button === 0 && e.target.closest("[data-node]")) {
+        e.preventDefault();
+        selectNode(e);
+      }
     });
   }
 
