@@ -75,7 +75,8 @@ const Progression = (() => {
   let data = {}, timers = [], map, framed = false, tipOn = false;
   let dropPodState = "loading";
   const root = $("tab-progression");
-  const ui = (() => { try { return { node: "", ...JSON.parse(localStorage.getItem("pg.ui") || "{}") }; } catch { return { node: "" }; } })();
+  const ui = (() => { try { return { node: [], ...JSON.parse(localStorage.getItem("pg.ui") || "{}") }; } catch { return { node: [] }; } })();
+  ui.node = Array.isArray(ui.node) ? ui.node : ui.node ? [ui.node] : [];
 
   async function load(eps) {
     const res = await Promise.allSettled(eps.map(e => getJSON(e)));
@@ -204,12 +205,12 @@ const Progression = (() => {
     return `
       <h3>Collectibles found</h3>
       <div class="hbars">${COLLECTIBLES.map(c => { const ready = loaded && c.total != null, found = ready ? c.total - left(c.name) : 0;
-        return `<div class="hb${ui.node === c.name ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · click to find the ones still out there"><div class="hb-label"><span class="with-icon">${icon(c.name, "icon sm")}<span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
+        return `<div class="hb${ui.node.includes(c.name) ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · select to find the ones still out there"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(c.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(c.name)} on the map"${ui.node.includes(c.name) ? " checked" : ""}></span><span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${ready && c.total ? found / c.total * 100 : 0}%;background:var(--s1)"></i></div>
           <div class="hb-val"${c.total == null && dropPodState === "unavailable" ? ' title="Drop-pod data unavailable"' : ""}>${ready ? `<b>${found}</b> <span class="muted">/ ${c.total}</span>` : c.total == null && dropPodState === "unavailable" ? "unavailable" : "…"}</div></div>`; }).join("")}</div>
       <h3>Resource nodes tapped · ${tapped} of ${nodes.length} <span class="muted sub">(incl. wells and geysers)</span></h3>
       <div class="hbars">${[...byRes.values()].sort((a, b) => b.tapped - a.tapped || a.name.localeCompare(b.name)).map(r =>
-        `<div class="hb${ui.node === r.name ? " on" : ""}" data-node="${esc(r.name)}" title="Click to show only ${esc(r.name)} on the map"><div class="hb-label"><span class="with-icon">${icon(r.name, "icon sm")}<span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
+        `<div class="hb${ui.node.includes(r.name) ? " on" : ""}" data-node="${esc(r.name)}" title="Select ${esc(r.name)} to show on the map"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(r.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(r.name)} on the map"${ui.node.includes(r.name) ? " checked" : ""}></span><span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${r.tapped / r.n * 100}%;background:var(--s3)"></i></div>
           <div class="hb-val"><b>${r.tapped}</b> <span class="muted">/ ${r.n}</span></div></div>`).join("")}</div>`;
   }
@@ -240,21 +241,22 @@ const Progression = (() => {
     map.setPoints("sphere", (data.getArtifacts || []).filter(a => a.Name === "Mercer Sphere").map(a => pt(a, { label: "Mercer Sphere", tip: () => collectTip(a) })));
     map.setPoints("slug", (data.getPowerSlug || []).map(a => pt(a, { label: a.Name, color: col(a.Name), tip: () => collectTip(a) })));
     map.setPoints("harddrive", (data.getDropPod || []).filter(a => Number.isFinite(a.location?.x) && Number.isFinite(a.location?.y)).map(a => pt(a, { label: a.Name, tip: () => dropPodTip(a) })));
-    const pickCol = COLLECTIBLES.find(c => c.name === ui.node);   // a collectible picked (vs a resource)
-    const nodes = (data.getResourceNode || []).filter(n => !ui.node || pickCol || n.Name === ui.node);
+    const pickCols = COLLECTIBLES.filter(c => ui.node.includes(c.name));
+    const resources = ui.node.filter(name => !COLLECTIBLES.some(c => c.name === name));
+    const nodes = (data.getResourceNode || []).filter(n => !resources.length || resources.includes(n.Name));
     const nl = n => `${n.Name} · ${n.Purity}${n.NodeType !== "Node" ? " · " + n.NodeType : ""}${n.Exploited ? " · tapped" : ""}`;
-    map.setPoints("free", nodes.filter(n => !n.Exploited).map(n => pt(n, { label: nl(n), color: n.Purity === "Pure" ? "#f2f2f2" : n.Purity === "Normal" ? "#aab1bd" : "#6b7380", tip: () => nodeTip(n) })));
-    map.setPoints("tapped", nodes.filter(n => n.Exploited).map(n => pt(n, { label: nl(n), tip: () => nodeTip(n) })));
-    // a resource picked from the list: its nodes drawn big with a ring (white = untapped, green = tapped), the rest fades
+    map.setPoints("free", nodes.filter(n => !n.Exploited).map(n => pt(n, { iconName: n.Name, label: nl(n), color: n.Purity === "Pure" ? "#f2f2f2" : n.Purity === "Normal" ? "#aab1bd" : "#6b7380", tip: () => nodeTip(n) })));
+    map.setPoints("tapped", nodes.filter(n => n.Exploited).map(n => pt(n, { iconName: n.Name, label: nl(n), tip: () => nodeTip(n) })));
     // the picked thing is drawn big with a ring (resources: white = untapped, green = tapped; collectibles: their colour)
-    const BASE = { free: 3, tapped: 3.5, sloop: 4.5, sphere: 4, slug: 3, harddrive: 4.5 };
-    for (const l of map.layers) if (l.key in BASE) l.size = BASE[l.key] * (ui.node && (pickCol ? l.key === COL_LAYER(pickCol.name) : l.key === "free" || l.key === "tapped") ? 1.8 : 1);
-    map.setEmphasis(!ui.node ? null : pickCol
-      ? new Map([...(data.getArtifacts || []), ...(data.getPowerSlug || []), ...(data.getDropPod || [])].filter(a => a.Name === pickCol.name).map(a => [a.ID, pickCol.color]))
-      : new Map(nodes.map(n => [n.ID, n.Exploited ? "#5fcf80" : "#ffffff"])));
+    const BASE = { free: RESOURCE_NODE_SIZE, tapped: RESOURCE_NODE_SIZE, sloop: 4.5, sphere: 4, slug: 3, harddrive: 4.5 };
+    for (const l of map.layers) if (l.key in BASE) l.size = BASE[l.key] * ((resources.length && (l.key === "free" || l.key === "tapped")) || pickCols.some(c => COL_LAYER(c.name) === l.key) ? 1.8 : 1);
+    map.setEmphasis(!ui.node.length ? null : new Map([
+      ...(resources.length ? nodes.map(n => [n.ID, n.Exploited ? "#5fcf80" : "#ffffff"]) : []),
+      ...[...(data.getArtifacts || []), ...(data.getPowerSlug || []), ...(data.getDropPod || [])].filter(a => pickCols.some(c => c.name === a.Name)).map(a => [a.ID, col(a.Name)]),
+    ]));
     // frame the map once the collectibles and nodes have loaded (players arrive first and would otherwise set the zoom)
-    if (!framed && data.getArtifacts && data.getResourceNode) { framed = true; map.autoFit(() => ui.node ? map.fitEmphasis() : map.fit()); }
-    $("pgNodeFilter").innerHTML = ui.node ? `Showing: <b>${esc(ui.node)}</b> <button class="b" data-clear-node>Show all</button>` : "click a collectible or resource to find it on the map";
+    if (!framed && data.getArtifacts && data.getResourceNode) { framed = true; map.autoFit(() => ui.node.length ? map.fitEmphasis() : map.fit()); }
+    $("pgNodeFilter").innerHTML = ui.node.length ? `Showing: <b>${ui.node.map(esc).join(", ")}</b> <button class="b" data-clear-node>Show all</button>` : "select collectibles or resources to find them on the map";
   }
 
   function render() {
@@ -293,8 +295,8 @@ const Progression = (() => {
         { key: "sphere", group: "Collectibles", label: "Mercer Spheres", color: "#9085e9", size: 4, shape: "diamond" },
         { key: "slug", group: "Collectibles", label: "Power slugs", color: "#3987e5", size: 3, on: false },
         { key: "harddrive", group: "Collectibles", label: "Hard Drives", color: "#f2c14e", size: 4.5, shape: "square" },
-        { key: "free", group: "Resource nodes", label: "Untapped nodes", color: "#aab1bd", size: 3, shape: "square", on: false },
-        { key: "tapped", group: "Resource nodes", label: "Tapped nodes", color: "#199e70", size: 3.5, shape: "square" },
+        { key: "free", group: "Resource nodes", label: "Untapped nodes", color: "#aab1bd", size: RESOURCE_NODE_SIZE, shape: "square", on: false },
+        { key: "tapped", group: "Resource nodes", label: "Tapped nodes", color: "#199e70", size: RESOURCE_NODE_SIZE, shape: "square" },
       ],
       tooltip: p => `<div class="row"><span>${esc(p.label)}</span></div>`,
     });
@@ -306,15 +308,19 @@ const Progression = (() => {
     root.addEventListener("mouseleave", () => { if (tipOn) { hideCargoPop(); tipOn = false; } });
     root.addEventListener("click", e => {
       const n = e.target.closest("[data-node]");
+      const restoreFocus = n && e.target.matches('input[type="checkbox"]') ? n.dataset.node : null;
       if (n) {
-        ui.node = ui.node === n.dataset.node ? "" : n.dataset.node;
+        const name = n.dataset.node;
+        ui.node = ui.node.includes(name) ? ui.node.filter(v => v !== name) : [...ui.node, name];
         // make sure what was picked is visible: its collectible layer, or both node layers
-        if (ui.node) { const col = COLLECTIBLES.find(c => c.name === ui.node); map.setLayers(col ? { [COL_LAYER(col.name)]: true } : { free: true, tapped: true }); }
+        if (ui.node.includes(name)) { const col = COLLECTIBLES.find(c => c.name === name); map.setLayers(col ? { [COL_LAYER(col.name)]: true } : { free: true, tapped: true }); }
       }
-      else if (e.target.closest("[data-clear-node]")) ui.node = "";
+      else if (e.target.closest("[data-clear-node]")) ui.node = [];
       else return;
+      framed = true; map.fitted = true;   // keep the current view even if data arrives after the selection
       try { localStorage.setItem("pg.ui", JSON.stringify(ui)); } catch {}
-      render(); ui.node ? map.fitEmphasis() : map.fit();   // zoom to the picked resource's nodes
+      render();
+      if (restoreFocus) [...root.querySelectorAll("[data-node]")].find(row => row.dataset.node === restoreFocus)?.querySelector("input").focus();
     });
   }
 

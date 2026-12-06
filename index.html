@@ -565,6 +565,9 @@
   .ms .m[data-sch]:hover { border-color: var(--accent); color: var(--text, #e6e8eb); }   /* hover = what it unlocks */
   .hb[data-node] { cursor: pointer; border-radius: 4px; }
   .hb.on { background: var(--accent-dim); }
+  .pg-pick-icon { position: relative; flex: none; width: 18px; height: 18px; }
+  .pg-pick-icon input { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; margin: 0; accent-color: var(--accent); opacity: 0; }
+  .hb[data-node]:hover .pg-pick-icon input, .pg-pick-icon input:focus-visible { opacity: 1; }
   @media (max-width: 600px) { .steps { grid-template-columns: repeat(3, 1fr); } .cost-row { grid-template-columns: 1fr auto; } .cost-row .cost-meta { grid-column: 1 / -1; } }
 
   /* item detail */

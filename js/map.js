@@ -616,13 +616,25 @@ const VehSrc = {
   },
 };
 // Resource nodes and collectibles on any map (the Progression tab draws its own, with its resource picker)
+const RESOURCE_NODE_SIZE = 7;
+const resourceIcons = new Map();
+function resourceIcon(name) {
+  if (!resourceIcons.has(name)) {
+    const image = new Image();
+    image.onload = () => { for (const map of MapView.all) map.draw(); };
+    image.onerror = () => console.error(`Could not load resource icon: ${name}`);
+    image.src = `/img/icons/${iconSlug(name)}.png?v=2`;
+    resourceIcons.set(name, image);
+  }
+  return resourceIcons.get(name);
+}
 const RESOURCE_LAYERS = () => [
   { key: "sloop", group: "Collectibles", label: "Somersloops", color: "#e66767", size: 4.5, shape: "diamond" },
   { key: "sphere", group: "Collectibles", label: "Mercer Spheres", color: "#9085e9", size: 4, shape: "diamond" },
   { key: "slug", group: "Collectibles", label: "Power slugs", color: "#3987e5", size: 3 },
   { key: "harddrive", group: "Collectibles", label: "Hard Drives", color: "#f2c14e", size: 4.5, shape: "square" },
-  { key: "free", group: "Resource nodes", label: "Untapped nodes", color: "#aab1bd", size: 3, shape: "square" },
-  { key: "tapped", group: "Resource nodes", label: "Tapped nodes", color: "#199e70", size: 3.5, shape: "square" },
+  { key: "free", group: "Resource nodes", label: "Untapped nodes", color: "#aab1bd", size: RESOURCE_NODE_SIZE, shape: "square" },
+  { key: "tapped", group: "Resource nodes", label: "Tapped nodes", color: "#199e70", size: RESOURCE_NODE_SIZE, shape: "square" },
 ];
 const ResSrc = {
   d: {}, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
@@ -642,8 +654,8 @@ const ResSrc = {
     mv.setShared("sphere", arts.filter(a => a.Name === "Mercer Sphere").map(a => pt(a, { label: "Mercer Sphere", tip: () => Progression.collectTip(a) })).filter(Boolean));
     mv.setShared("slug", (this.d.getPowerSlug || []).map(a => pt(a, { label: a.Name, color: col(a.Name), tip: () => Progression.collectTip(a) })).filter(Boolean));
     mv.setShared("harddrive", remainingDropPods(this.d.getDropPod).filter(a => Number.isFinite(a.location?.x) && Number.isFinite(a.location?.y)).map(a => pt(a, { label: "Hard Drive", tip: () => dropPodTip(a) })).filter(Boolean));
-    mv.setShared("free", nodes.filter(n => !n.Exploited).map(n => pt(n, { label: nl(n), color: n.Purity === "Pure" ? "#f2f2f2" : n.Purity === "Normal" ? "#aab1bd" : "#6b7380", tip: () => Progression.nodeTip(n) })).filter(Boolean));
-    mv.setShared("tapped", nodes.filter(n => n.Exploited).map(n => pt(n, { label: nl(n), tip: () => Progression.nodeTip(n) })).filter(Boolean));
+    mv.setShared("free", nodes.filter(n => !n.Exploited).map(n => pt(n, { iconName: n.Name, label: nl(n), color: n.Purity === "Pure" ? "#f2f2f2" : n.Purity === "Normal" ? "#aab1bd" : "#6b7380", tip: () => Progression.nodeTip(n) })).filter(Boolean));
+    mv.setShared("tapped", nodes.filter(n => n.Exploited).map(n => pt(n, { iconName: n.Name, label: nl(n), tip: () => Progression.nodeTip(n) })).filter(Boolean));
   },
 };
 
@@ -1289,6 +1301,10 @@ class MapView {
     else if (l.shape === "ring") { ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.globalAlpha = alpha; ctx.lineWidth = 2; ctx.strokeStyle = cssColor(p.color || l.color); ctx.stroke(); ctx.globalAlpha = 1; return; }
     else ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
     ctx.fill(); ctx.stroke();
+    if (p.iconName) {
+      const image = resourceIcon(p.iconName), size = rad * 1.5;
+      if (image.complete && image.naturalWidth) ctx.drawImage(image, s.x - size / 2, s.y - size / 2, size, size);
+    }
     ctx.globalAlpha = 1;
   }
 }
