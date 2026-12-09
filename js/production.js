@@ -38,14 +38,13 @@ const Production = (() => {
   const isFluid = name => fluidSet.has(name);
   const unitOf = name => isFluid(name) ? "m³/min" : "/min";
 
-  function machineStatus(m, prod) {
+  function machineStatus(m, machine) {
     if (!m.IsConfigured) return "norecipe";
     if (m.IsPaused) return "paused";
     // resource well extractors have no power plug: the pressurizer is what's powered
     if (!/FrackingExtractor/.test(m.ClassName) && (m.PowerInfo?.FuseTriggered || m.PowerInfo?.CircuitID === -1 || (!m.IsProducing && m.PowerInfo?.MaxPowerConsumed > 0 && m.PowerInfo.PowerConsumed === 0))) return "nopower";
     if (m.IsProducing) return m.eff >= RUN_OK ? "running" : "partial";
-    const out = (m.OutputInventory?.length ? m.OutputInventory : prod) || [];
-    if (out.some(o => o.MaxAmount > 0 && o.Amount >= o.MaxAmount * 0.9)) return "full";
+    if (backedOutputs(machine).length) return "full";
     // between cycles while waiting for input: only "starved" if it has barely produced lately (productivity is a moving average)
     return m.eff >= 10 ? "partial" : "starved";
   }
@@ -56,8 +55,8 @@ const Production = (() => {
     const o = { id: m.ID, building: m.Name, recipe: m.Recipe || "", recipeCls: m.RecipeClassName || "", producing: !!m.IsProducing, extractor, outputs, inputs, eff,
       clock: m.ManuSpeed ?? 100, shards: m.PowerShards || 0, sloops: m.Somersloops || 0,
       mw: m.PowerInfo?.PowerConsumed || 0, maxMw: m.PowerInfo?.MaxPowerConsumed || 0, circuit: m.PowerInfo?.CircuitGroupID, circuitId: m.PowerInfo?.CircuitID,
-      fuse: !!m.PowerInfo?.FuseTriggered, inv: { in: m.InputInventory || [], out: m.OutputInventory || (extractor ? m.production : []) || [] }, loc: m.location };
-    o.status = machineStatus({ ...m, eff }, m.production);
+      fuse: !!m.PowerInfo?.FuseTriggered, inv: { in: m.InputInventory || [], out: m.OutputInventory?.length ? m.OutputInventory : m.production || [] }, loc: m.location };
+    o.status = machineStatus({ ...m, eff }, o);
     if (o.status === "partial" && outputs.length === 1 && stuckOn(o)?.kind === "full") o.status = "full";
     if (o.status !== "running" && o.status !== "partial") o.eff = m.IsConfigured && !m.IsPaused ? eff : 0;
     return o;
@@ -403,17 +402,21 @@ const Production = (() => {
   // an output that can't fit another cycle's worth = blocked; an input holding less than one cycle needs = starved.
   // Productivity is the game's moving average, so a machine that just recovered still reads low for a while.
   const SLOOP_SLOTS = { Constructor: 1, Smelter: 1, Assembler: 2, Foundry: 2, Refinery: 2, Converter: 2, Manufacturer: 4, Blender: 4, "Particle Accelerator": 4, "Quantum Encoder": 4 };
+  function backedOutputs(m) {
+    const cyc = cycles.get(m.recipeCls), boost = 1 + (m.sloops || 0) / (SLOOP_SLOTS[m.building] || 1);
+    return m.outputs.filter(o => {
+      const b = m.inv.out.find(i => i.Name === o.name), n = b?.Amount || 0, cap = b?.MaxAmount || 0, per = (cyc?.outs.get(o.name) || 0) * boost;
+      return cap > 0 && (n >= cap * 0.8 || (per && n + per > cap));
+    });
+  }
   // What a stopped / slow machine is stuck on: { kind: "full", items: [backed-up outputs] }, { kind: "starved", items: [short inputs] },
   // or null. Used by the map hover and the machines table's Status cell.
   function stuckOn(m) {
     if (m.status === "norecipe" || m.status === "paused" || m.status === "nopower" || m.eff >= 99.5) return null;
-    const cyc = cycles.get(m.recipeCls), boost = 1 + (m.sloops || 0) / (SLOOP_SLOTS[m.building] || 1);
+    const cyc = cycles.get(m.recipeCls);
     const have = (list, name) => list.find(i => i.Name === name);
     // output first: a backed-up machine stops taking input, so its inputs look full
-    const backed = m.outputs.filter(o => {
-      const b = have(m.inv.out, o.name), n = b?.Amount || 0, cap = b?.MaxAmount || 0, per = (cyc?.outs.get(o.name) || 0) * boost;
-      return cap > 0 && (n >= cap * 0.8 || (per && n + per > cap));
-    });
+    const backed = backedOutputs(m);
     if (backed.length) return { kind: "full", items: backed };
     // starved: under two cycles' worth in the buffer (nearly empty when the recipe isn't known)
     const starved = m.extractor ? [] : m.inputs.filter(i => {
