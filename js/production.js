@@ -155,7 +155,8 @@ const Production = (() => {
       getJSON("getGenerators", maxAge).catch(() => []), getJSON("getProdStats", maxAge).catch(() => null)]);
     loadCycles();
     const ms = fac.map(m => fromMachine(m, false)).concat(ext.map(m => fromMachine(m, true)));
-    return { machines: ms, items: aggregate(ms, gens, ps), gens };
+    const gs = gens.map(g => ({ ...g, status: Power.genStatus(g), out: Power.genOutput(g) }));
+    return { machines: ms, items: aggregate(ms, gens, ps), gens: gs };
   }
   // FRM ProducedIn class -> building name; recipes made anywhere else (build gun, workbench, equipment workshop) aren't production recipes
   const RECIPE_BUILDINGS = { Build_SmelterMk1_C: "Smelter", Build_FoundryMk1_C: "Foundry", Build_ConstructorMk1_C: "Constructor",

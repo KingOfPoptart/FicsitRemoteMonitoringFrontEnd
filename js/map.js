@@ -551,7 +551,7 @@ const MapCtx = {
 // The Production / Power / Sink tabs draw their own richer versions instead (a map's own layer wins over a shared one).
 const FACTORY_LAYERS = () => [
   { key: "machines", group: "Factory", label: "Machines", color: "var(--ok)", size: 2.6, legend: "machines" },
-  { key: "gens", group: "Factory", label: "Generators", color: "#e879f9", size: 5, shape: "diamond", legend: "gensOnOff" },   // fuchsia; red = not running
+  { key: "gens", group: "Factory", label: "Generators", color: "var(--ok)", size: 5, shape: "diamond", legend: "gens" },
   { key: "hub", group: "Factory", label: "The HUB", color: "#fa9549", size: 6.5, shape: "square" },
   { key: "elevator", group: "Factory", label: "Space Elevator", color: "#fa9549", size: 8, shape: "triangle" },
   { key: "sinks", group: "Factory", label: "AWESOME Sinks", color: "#818cf8", size: 6, shape: "drain", legend: "sinks" },   // red = no power
@@ -589,7 +589,7 @@ const FactorySrc = {
       mv.setShared("machines", prod.machines.filter(m => m.loc).map(m => ({ id: m.id, x: m.loc.x, y: m.loc.y, color: Production.M_STATUS[m.status].color, st: m.status,
         label: `${m.building}${m.recipe ? " · " + m.recipe : ""} · ${Production.M_STATUS[m.status].label}`, tab: "production",
         tip: () => Production.machinePop(this.prod.machines.find(x => x.id === m.id) || m) })));
-      mv.setShared("gens", (prod.gens || []).map(g => pt(g, { label: `${g.Name} · ${fmtNum(g.RegulatedDemandProd || 0)} MW`, color: g.RegulatedDemandProd > 0 ? "#e879f9" : "var(--bad)", st: g.RegulatedDemandProd > 0 ? "on" : "off", tab: "power",
+      mv.setShared("gens", (prod.gens || []).map(g => pt(g, { label: `${g.Name} · ${fmtNum(g.out)} MW`, color: Power.G_STATUS[g.status].color, st: g.status, tab: "power",
         tip: () => Power.genPop(g) })).filter(Boolean));
     }
     mv.setShared("hub", (this.d.getTradingPost || []).map(o => pt(o, { label: o.Name, tab: "progression", tip: () => hubTip(o) })).filter(Boolean));
@@ -652,7 +652,6 @@ const ResSrc = {
 const LEGEND_SETS = {
   machines:  { name: "Machines", list: () => Production.M_STATUS },
   gens:      { name: "Generators", shape: "diamond", list: () => Power.G_STATUS },
-  gensOnOff: { name: "Generators", shape: "diamond", list: () => ({ on: { label: "Running", color: "#e879f9" }, off: { label: "Not running", color: "var(--bad)" } }) },
   vehicles:  { name: "Vehicles", shape: "arrow", list: () => ({ moving: { label: "Moving", color: VEH_COLOR.moving }, docking: { label: "Docking", color: VEH_COLOR.docking },
                stopped: { label: "Stopped", color: VEH_COLOR.stopped }, driven: { label: "Driven", color: VEH_COLOR.driven }, error: { label: "Problem", color: VEH_COLOR.error } }) },
   sinks:     { name: "AWESOME Sinks", shape: "drain", list: () => ({ on: { label: "Powered", color: "#818cf8" }, off: { label: "No power", color: "var(--bad)" } }) },

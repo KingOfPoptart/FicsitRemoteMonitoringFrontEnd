@@ -11,8 +11,10 @@ const Power = (() => {
     nofuel:  { label: "No fuel", color: "var(--bad)", title: "Out of fuel" },
     lowfuel: { label: "Low fuel", color: "var(--serious)", title: "Fuel left, but not enough to keep running (supply too slow)" },
     nowater: { label: "No water", color: "var(--serious)", title: "Has fuel but too little water to run" },
+    wastefull: { label: "Waste full", color: "var(--bad)", title: "Waste output is full" },
     running: { label: "Running", color: "var(--ok)", title: "Producing power" },
-    idle:    { label: "Idle", color: "var(--muted)", title: "Fuelled, but nothing on the grid needs its power" },
+    idle:    { label: "Idle", color: "var(--muted)", title: "Not producing power" },
+    paused:  { label: "Paused", color: "var(--muted)", title: "Production is paused" },
   };
   let groups = [], gens = [], usage = [], hist = null, timer = null, detailTimer = null, histTimer = null, netTimer = null, loaded = false;
   const ui = (() => { try { return { range: 60, grid: "all", gq: "", ...JSON.parse(localStorage.getItem("pw.ui2") || "{}") }; } catch { return { range: 60, grid: "all", gq: "" }; } })();
@@ -102,10 +104,15 @@ const Power = (() => {
     return w && w.MaxAmount > 0 ? w.Amount / w.MaxAmount * 100 : null;
   }
 
+  // Geothermal's fluctuating production is base power, not regulated dynamic production.
+  const genOutput = g => g.IsPaused || g.PowerInfo?.FuseTriggered ? 0
+    : /GeoThermal/i.test(g.ClassName || "") ? g.ProductionCapacity || 0 : g.RegulatedDemandProd || 0;
   function genStatus(g) {
+    if (g.IsPaused) return "paused";
     if (g.PowerInfo?.FuseTriggered) return "fuse";
-    if ((g.RegulatedDemandProd || 0) > 0 || /GeoThermal/i.test(g.ClassName)) return "running";
-    if (g.FuelResource === "None" || /AlienPower/i.test(g.ClassName)) return "idle";
+    if (genOutput(g) > 0) return "running";
+    if (g.NuclearWarning === "Waste Full") return "wastefull";
+    if (g.FuelResource === "None" || /AlienPower|GeoThermal/i.test(g.ClassName || "")) return "idle";
     const fuel = (g.FuelInventory || []).filter(f => f.Amount > 0 && energy(f.Name));
     if (!fuel.length) return "nofuel";
     const water = waterPct(g);
@@ -115,9 +122,9 @@ const Power = (() => {
   let fuelOf = g => null;   // Production.fuelPicker over the last getGenerators answer
   let fuelScale = new Map();   // fuel -> averaged / right-now generator burn, from Production.snapshot
   function fromGen(g) {
-    const fuel = (g.FuelInventory || []).find(f => energy(f.Name)) || null, burning = fuelOf(g);
-    const burn = burning && g.RegulatedDemandProd ? g.RegulatedDemandProd * 60 / energy(burning.Name) : 0;
-    return { id: g.ID, type: g.Name, status: genStatus(g), out: g.RegulatedDemandProd || 0, cap: g.ProductionCapacity || 0,
+    const fuel = (g.FuelInventory || []).find(f => energy(f.Name)) || null, burning = fuelOf(g), out = genOutput(g);
+    const burn = burning && out ? out * 60 / energy(burning.Name) : 0;
+    return { id: g.ID, type: g.Name, status: genStatus(g), out, cap: g.ProductionCapacity || 0,
       load: g.LoadPercentage || 0, clock: g.CurrentPotential ?? 100, shards: g.PowerShards || 0, fuel: fuel || burning, burning, burn,
       sup: g.Supplement && g.Supplement.Name !== "N/A" ? g.Supplement : null, water: waterPct(g), pi: g.PowerInfo, raw: g };
   }
@@ -201,9 +208,13 @@ const Power = (() => {
       Pop.sec("Controls (orange on the map)") + Pop.row("Using", `${fmtNum(r.ctrl.use)}${Pop.unit(`of ${fmtNum(r.ctrl.max)} MW max`)}`) + list(r.ctrl) +
       (r.loop ? Pop.note("both sides are also connected another way", "warn-text") : "") + Pop.where(r.s.location);
   }
-  // why a generator isn't making power: fuse, no / too little fuel (what it burns at full output), not enough water
+  // why a generator isn't making power: fuse, fuel, water, or backed-up waste
   function genWhy(g) {
     if (g.status === "fuse") return Pop.powerWhy({ ...g.pi, FuseTriggered: true });
+    if (g.status === "wastefull") {
+      const waste = (g.raw.WasteInventory || []).filter(w => w.Amount > 0);
+      return Pop.why("bad", `Waste full${waste.length ? `: ${waste.map(w => `${esc(w.Name)} ${fmtNum(w.Amount)}${w.MaxAmount > 0 ? ` / ${fmtNum(w.MaxAmount)}` : ""}`).join(", ")}` : ""}`);
+    }
     // what it burns at full output (only when there's one obvious fuel: a burner takes lots of kinds)
     const opts = g.raw.AvailableFuel || [], fuelName = g.fuel?.Name || (opts.length <= 3 ? opts[0]?.Name : null), e = fuelName && energy(fuelName);
     const need = e ? `${esc(fuelName)} ${fmtRate(g.cap * 60 / e)}${fluidSet.has(fuelName) ? " m³" : ""}/min` : "", have = g.fuel?.Amount || 0;
@@ -224,6 +235,8 @@ const Power = (() => {
         Pop.row("Burning", `${fmtRate(g.burn)}${Pop.unit("/min")}`) + (fuelLeft != null ? Pop.row("Lasts", fuelLeft < 90 ? `${fmtNum(fuelLeft)}${Pop.unit("min")}` : `${fmtNum(fuelLeft / 60, 1)}${Pop.unit("h")}`) : "") : "") +
       (g.sup ? Pop.sec(g.sup.Name) + Pop.row("Using", `${fmtRate(g.sup.CurrentConsumed || 0)}${Pop.unit(`of ${fmtRate(g.sup.MaxConsumed || 0)} m³/min`)}`) +
         (g.water != null ? Pop.row("Tank", pct(g.water)) : "") : "") +
+      (/GeneratorNuclear/i.test(raw.ClassName || "") ? Pop.sec("Waste") +
+        (Array.isArray(raw.WasteInventory) ? Pop.items(raw.WasteInventory) : Pop.note("not reported by FRM")) : "") +
       Pop.grid(g.pi?.CircuitID) + Pop.where(raw.location);
   }
   // anything else that uses power
@@ -588,6 +601,8 @@ const Power = (() => {
 
   return {
     genPop,   // the Overview map's generator hover
+    genOutput, // calculates the output of a generator (depends on type)
+    genStatus, // returns the status of a generator
     G_STATUS,   // the map legend
     show() {
       if (!chart) init();

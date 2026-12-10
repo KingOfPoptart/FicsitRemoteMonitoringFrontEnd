@@ -77,8 +77,10 @@ const Overview = (() => {
     }
     if (prod) {
       const gens = prod.gens || [];
-      const noFuel = gens.filter(g => !(g.RegulatedDemandProd > 0) && !(g.DynamicProdCapacity > 0) && !/GeoThermal|AlienPower/i.test(g.ClassName)).length;
+      const noFuel = gens.filter(g => ["nofuel", "lowfuel", "nowater"].includes(g.status)).length;
       if (noFuel) add("warn", `${noFuel} generator${noFuel > 1 ? "s" : ""} without enough fuel or water`, "power");
+      const wasteFull = gens.filter(g => g.status === "wastefull").length;
+      if (wasteFull) add("warn", `${wasteFull} generator${wasteFull > 1 ? "s" : ""} stopped with full waste output`, "power");
       const by = s => prod.machines.filter(m => m.status === s).length;
       if (by("nopower")) add("bad", `${by("nopower")} machines have no power`, "production");
       if (by("starved")) add("warn", `${by("starved")} machines are starved of input`, "production");
@@ -136,7 +138,7 @@ const Overview = (() => {
     const load = tot("PowerCapacity") ? tot("PowerConsumed") / tot("PowerCapacity") : 0;
     const batt = gs.filter(g => g.BatteryCapacity > 0);
     const battPct = batt.length ? batt.reduce((a, g) => a + g.BatteryPercent * g.BatteryCapacity, 0) / batt.reduce((a, g) => a + g.BatteryCapacity, 0) : null;
-    const gens = prod?.gens || [], gensOn = gens.filter(g => g.RegulatedDemandProd > 0).length;
+    const gens = prod?.gens || [], gensOn = gens.filter(g => g.out > 0).length;
     const maxOver = tot("PowerMaxConsumed") > tot("PowerCapacity");
     $("ovPower").innerHTML = gs.length ? `<div class="big">${fmtNum(tot("PowerConsumed"))} <small>/ ${fmtNum(tot("PowerCapacity"))} MW used</small></div>
       <div class="t-sub">${bar(load, load > 1 ? "var(--bad)" : load > 0.9 ? "var(--warn)" : "var(--ok)")}${pct(load * 100)} of present capacity${gs.length > 1 ? ` · ${gs.length} grids` : ""}</div>` : `<p class="muted">No grids.</p>`;
