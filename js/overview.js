@@ -62,7 +62,11 @@ const Overview = (() => {
 
   // ---- what needs attention, worst first -----------------------------------------------------
   function attention() {
-    const out = [], add = (level, text, tab, powergrid) => out.push({ level, text, tab, powergrid });
+    const out = [], add = (level, text, tab, id) => out.push({
+      level, text, tab,
+      powergrid: tab === "power" ? id : undefined,
+      vehicleId: tab === "vehicles" ? id : undefined,
+    });
     if (stale) {   // the game server isn't answering: everything below is from the last state it reported
       const t = new Date(stale.since), today = t.toDateString() === new Date().toDateString();
       add("bad", `Game server is offline (since ${today ? t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : t.toLocaleString()}) — showing the last state it reported`, null);
@@ -100,9 +104,9 @@ const Overview = (() => {
       const nets = Logistics.networks.filter(n => n.kind === kind && n.open), ends = nets.reduce((a, n) => a + n.open, 0);
       if (ends) add("info", `${ends} ${kind} end${ends === 1 ? " isn't" : "s aren't"} connected to anything (${nets.length} network${nets.length > 1 ? "s" : ""})`, kind + "s");
     }
-    // each stuck vehicle by name with its problem, e.g. Train "Train" (2 locos+1 car): Station unreachable
+    // each stuck vehicle by name with its problem
     for (const v of veh.filter(v => v.status === "error"))
-      add("bad", `${v.type} ${v.name && v.name !== v.type ? `"${v.name.trim()}"` : shortId(v.id)}${v.consist ? ` (${v.consist})` : ""}: ${vehicleProblem(v) || "autopilot error"}`, "vehicles");
+      add("bad", `${Vehicles.vehicleName(v)}${v.consist ? ` (${v.consist})` : ""}: ${Vehicles.vehicleProblem(v) || "autopilot error"}`, "vehicles", v.id);
     const se = Progression.seState(d.getSpaceElevator?.[0]);
     if (se?.ready) add("ok", `Space Elevator phase ${se.n} is ready to send`, "progression");
     const hub = d.getHUBTerminal?.[0];
@@ -128,7 +132,7 @@ const Overview = (() => {
     const items = attention();
     const ICON = { bad: "⛔", warn: "⚠", ok: "✓", info: "ℹ" };
     // no tab: the "server offline" item, which flashes the connection light in the header instead of opening a tab
-    const html = items.length ? items.map(a => a.tab ? `<a class="attn ${a.level}" href="#${a.tab}"${a.powergrid != null ? ` data-powergrid="${esc(a.powergrid)}"` : ""}><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">${a.tab} →</span></a>`
+    const html = items.length ? items.map(a => a.tab ? `<a class="attn ${a.level}" href="#${a.tab}"${a.powergrid != null ? ` data-powergrid="${esc(a.powergrid)}"` : ""}${a.vehicleId != null ? ` data-vehicle-id="${esc(a.vehicleId)}"` : ""}><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">${a.tab} →</span></a>`
         : `<a class="attn ${a.level}" href="#" data-flash-dot title="Show the connection light"><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">status ↗</span></a>`).join("")
       : `<p class="muted">All good — nothing needs attention.</p>`;
     if ($("ovAttn").dataset.html !== html) { $("ovAttn").innerHTML = html; $("ovAttn").dataset.html = html; }   // only when it changes: rebuilding it swallowed clicks
@@ -168,14 +172,14 @@ const Overview = (() => {
 
     // ---- Vehicles: a row per type with its picture and status counts; stuck vehicles by name
     const vc = st => veh.filter(v => v.status === st).length;
-    const types = Object.keys(TYPES).filter(t => veh.some(v => v.type === t));
+    const types = Object.keys(Vehicles.TYPES).filter(t => veh.some(v => v.type === t));
     const errs = veh.filter(v => v.status === "error");
     $("ovVeh").innerHTML = `<div class="big">${veh.length} <small>vehicles</small></div>
       <div class="t-sub"><span style="color:var(--ok)">${vc("moving")} moving</span> · <span style="color:var(--info)">${vc("docking")} docking</span> · ${vc("stopped")} stopped${vc("error") ? ` · <span style="color:var(--bad)">${vc("error")} stuck</span>` : ""}</div>
       <div class="vtypes">${types.map(t => { const vs = veh.filter(v => v.type === t), c = st => vs.filter(v => v.status === st).length;
-        return `<div class="vt"><span class="with-icon">${typeImg(t)}<b>${vs.length}</b> ${esc(t)}${vs.length === 1 ? "" : "s"}</span>
-          <span class="vt-st">${["moving", "docking", "stopped", "driven", "error"].filter(st => c(st)).map(st => `<span class="pill s-${st}">${c(st)} ${STATUS_LABEL[st].toLowerCase()}</span>`).join("")}</span></div>`; }).join("")}</div>
-      ${errs.length ? `<h3>Stuck</h3>${errs.map(v => `<div class="kvrow"><span>${esc(v.type)} ${v.name && v.name.trim() !== v.type ? `"${esc(v.name.trim())}"` : esc(shortId(v.id))}</span><b class="bad-text">${esc(vehicleProblem(v) || "error")}</b></div>`).join("")}` : ""}`;
+        return `<div class="vt"><span class="with-icon">${Vehicles.typeImg(t)}<b>${vs.length}</b> ${esc(t)}${vs.length === 1 ? "" : "s"}</span>
+          <span class="vt-st">${["moving", "docking", "stopped", "driven", "error"].filter(st => c(st)).map(st => `<span class="pill s-${st}">${c(st)} ${Vehicles.STATUS_LABEL[st].toLowerCase()}</span>`).join("")}</span></div>`; }).join("")}</div>
+      ${errs.length ? `<h3>Stuck</h3>${errs.map(v => `<div class="kvrow"><span>${esc(Vehicles.vehicleName(v))}</span><b class="bad-text">${esc(Vehicles.vehicleProblem(v) || "error")}</b></div>`).join("")}` : ""}`;
 
     // ---- Progression: tier, Space Elevator parts, HUB milestone parts, coupons
     const se = Progression.seState(d.getSpaceElevator?.[0]);
@@ -234,6 +238,9 @@ const Overview = (() => {
     root.addEventListener("click", e => {
       const pg = e.target.closest("a[data-powergrid]");
       if (pg) Power.selectGrid(pg.dataset.powergrid);
+      const link = e.target.closest("a[data-vehicle-id]");
+      if (!link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      Vehicles.select(link.dataset.vehicleId);
     });
     chart = new LineChart($("ovChart"), { height: 140, unit: "MW", fill: true });
     map = new MapView($("ovMap"), {
@@ -242,8 +249,8 @@ const Overview = (() => {
       storeKey: "ov.map2", layerMenu: true, layers: [], drawsNetwork: true,
       world: { on: l => ["Factory", "Transport", "Stations", "Power network", "Belts", "Pipes", "Storage", "Hypertubes"].includes(l.group) },
       onClick: p => { if (p.tab) location.hash = p.tab; },
-      draw: (c, now, mv) => drawNetwork(mv, k => mv.isOn(k)),   // roads, tracks, drone routes, stations (shared with Vehicles)
-      extraTip: (mx, my) => { const st = stationAt(mx, my, map); return st ? stationPopHtml(st, veh) : null; },
+      draw: (c, now, mv) => Vehicles.drawNetwork(mv, k => mv.isOn(k)),   // roads, tracks, drone routes, stations (shared with Vehicles)
+      extraTip: (mx, my) => { const st = Vehicles.stationAt(mx, my, map); return st ? Vehicles.stationPopHtml(st, veh) : null; },
     });
   }
 

@@ -91,12 +91,6 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - **Summary cards** in rows: power (key figures and the four-line power chart); production (status mix, top products, shortfalls) and progression (Space Elevator and HUB parts); vehicles (per type, stuck ones by name), belts & pipes (totals by tier, head lift problems) and the AWESOME Sink (points per minute, time to the next coupon, the items earning the most).
 - **World map** of machines, generators, vehicles, players, the HUB, the Space Elevator, AWESOME Sinks, every belt and pipe, the power network (lines, poles, wall outlets, towers, switches, power storage), every storage container, fluid buffer and Dimensional Depot uploader, hypertubes, roads, rail, drone routes and truck / train stations, with a categorized Layers dropdown.
 
-### Vehicles
-![Vehicles](docs/screenshots/vehicles.png)
-- **Table of every vehicle**: factory carts, tractors, trucks, fluid trucks, explorers, Cyber Wagons, trains and drones, with status (moving, docking, stopped, driven, error), speed, fuel use, next stop, route, cargo, fill level, nearest station and autopilot. Fuel, station and cargo filters are searchable multi-selects; speed can be filtered by stopped (≤1 km/h) or moving (>1 km/h).
-- **Fuel** shows the fuel type and estimated items per minute. For wheeled vehicles this converts FRM's reported MW using the fuel slot item's energy value; it is not a measured average and may not reflect vehicle activity. The fuel slot can differ from the item currently burning. Drones show their home port's estimated fuel supply for continuous trips; actual use may be lower. Trains use electricity and factory carts need no fuel. Hover for details. These figures cannot yet be summed into a measured fleet average.
-- **Live map** with smoothly moving markers (it only redraws while something moves). Hover a vehicle to highlight its stops; hover a station to see what's in it; click a row to follow a vehicle.
-
 ### Production
 ![Production](docs/screenshots/production.png)
 - **Items**: producing, consuming and net per minute for every item (generators' fuel and water included), capacity and how much of it is in use. Click an item to see its history and highlight the machines that make (blue) and use (orange) it, in the table and on the map.
@@ -135,6 +129,15 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - Hover a belt, pipe, lift, pump or storage on any map to see it; the maps have one layer per kind of storage building.
 - `server.py` works the networks out by following what each belt, lift and pipe end is plugged into (FRM's `ConnectedTo0` / `ConnectedTo1`), through splitters/mergers, junctions/pumps/valves and floor holes. With an FRM build that doesn't report those, it falls back to geometry (ends that meet, each lift joined to the nearest belt end at its height). A network counts as production or power if it reaches a machine or a generator. It doesn't know what's on a belt or how full it is.
 
+### Vehicles
+![Vehicles](docs/screenshots/vehicles.png)
+- **Table of every vehicle**: factory carts, tractors, trucks, fluid trucks, explorers, Cyber Wagons, trains and drones, with status (moving, docking, stopped, driven, error), speed, fuel use, next stop, route, cargo, fill level, nearest station and autopilot. Fuel, station and cargo filters are searchable multi-selects; speed can be filtered by stopped (≤1 km/h) or moving (>1 km/h).
+- Vehicles use their reported names when available; unnamed drones use their home port, and otherwise unnamed vehicles use their next stop. If none is available, the type and ID are shown. The Overview uses the same names for vehicles needing attention.
+- Selecting a vehicle in Overview's Needs attention list opens and follows it here, clearing only filters that would hide it.
+- **Fuel** shows the fuel type and estimated items per minute. For wheeled vehicles this converts FRM's reported MW using the fuel slot item's energy value; it is not a measured average and may not reflect vehicle activity. The fuel slot can differ from the item currently burning. Drones show their home port's estimated fuel supply for continuous trips; actual use may be lower. Trains use electricity and factory carts need no fuel. Hover for details. These figures cannot yet be summed into a measured fleet average.
+- An idle drone with a full home-port buffer is shown as stopped, not an error. Drone unload warnings name the nearby route port when its location identifies it unambiguously; otherwise they do not guess which port is full.
+- **Live map** with smoothly moving markers (it only redraws while something moves). Hover a vehicle to highlight its stops; hover a station to see what's in it; click a row to follow a vehicle.
+
 ### Sink
 ![Sink](docs/screenshots/sink.png)
 - FICSIT Coupon income: points per minute in the last minute and over 10 minutes (the in-game sink graph's numbers), time until the next coupon and how far along it is, coupons waiting to be printed, total points and DNA points.
@@ -172,4 +175,4 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
   - `server.py` caches replies (1 s; 4 s for the big ones), so several open pages and the history recorder share requests, and the Overview reuses the recorder's machine snapshot.
   With one page open this costs FRM about 2–3 s of work a minute; the biggest single request (`getBelts`, a few hundred ms on a large factory) runs once a minute only while belts and pipes are on screen.
 - **Making a release**: push to `main`, then publish a GitHub release with a new tag (`vMAJOR.MINOR.PATCH`) on that commit; its description is what the Update button shows. `VERSION` is filled in with the commit by GitHub when it builds the release zip (`.gitattributes` export-subst), which is how zip copies know their version. `python tests/test_update.py` tests the updater end to end against a fake GitHub (about 30 s).
-- Code: `index.html` (page, Vehicles tab), `js/poll.js` (polling), `js/update.js` + `updater.py` (updates), `js/charts.js` (charts, tables, dropdowns), `js/map.js` (the shared map), `js/caves.js` (generated cave data, see `tools/caves`), `js/resize.js` (resizable panels), and one file per other tab.
+- Code: `index.html` (page and shared setup), `js/poll.js` (polling), `js/update.js` + `updater.py` (updates), `js/charts.js` (charts, tables, dropdowns), `js/map.js` (the shared map), `js/caves.js` (generated cave data, see `tools/caves`), `js/resize.js` (resizable panels), and one file per other tab.

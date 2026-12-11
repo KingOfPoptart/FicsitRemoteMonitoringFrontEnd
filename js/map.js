@@ -617,15 +617,17 @@ const VehSrc = {
   need() { this.tabs.add(activeTab); runSource(this, 3000); },
   async poll() {
     try {
-      const [w, t, dr] = await Promise.all([getJSON("getVehicles"), getJSON("getTrains").catch(() => []), getJSON("getDrone").catch(() => [])]);
-      this.list = w.map(fromWheeled).concat(t.map(fromTrain), dr.map(fromDrone)); this.loaded = true;
+      const [w, t, dr, ports] = await Promise.all([getJSON("getVehicles"), getJSON("getTrains").catch(() => []),
+        getJSON("getDrone").catch(() => []), getJSON("getDroneStation").catch(() => null)]);
+      if (ports) Vehicles.setDronePorts(ports);
+      this.list = w.map(Vehicles.fromWheeled).concat(t.map(Vehicles.fromTrain), dr.map(Vehicles.fromDrone)); this.loaded = true;
     } catch { return; }
     for (const mv of this.maps) this.push(mv);
     for (const f of this.listeners) f();
   },
   push(mv) {
     mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, z: v.loc.z, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles",
-      label: `${v.type} ${shortId(v.id)} · ${STATUS_LABEL[v.status]}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => vehiclePop(this.list.find(x => x.id === v.id) || v) })));
+      label: `${v.type} ${shortId(v.id)} · ${Vehicles.STATUS_LABEL[v.status]}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
   },
 };
 // Resource nodes and collectibles on any map (the Progression tab draws its own, with its resource picker)
@@ -686,7 +688,7 @@ const LEGEND_SETS = {
 
 const STATION_LAYER = { truck: "truckStations", train: "trainStations", drone: "dronePorts" };
 
-const MAP_TABS = ["overview", "vehicles", "production", "power", "belts", "pipes", "sink", "progression"];
+const MAP_TABS = ["overview", "production", "power", "belts", "pipes", "vehicles", "sink", "progression"];
 
 // Caves (js/caves.js, worked out from the game's own map files by tools/caves): the ground each one covers, and a marker
 // at every way in. They never change, so there is nothing to poll.
@@ -758,7 +760,7 @@ class MapView {
     const world = opts.world || {}, inOn = world.on || (() => false), replaces = new Set(world.replaces || []);
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
-    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles" }, ...networkLayers(),
+    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles" }, ...Vehicles.networkLayers(),
                     ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
@@ -858,7 +860,7 @@ class MapView {
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;
       if (!sel && !p && !seg && !this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) {
-        const st = stationAt(mx, my, this); if (st) sel = { key: STATION_LAYER[st.kind] };
+        const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: STATION_LAYER[st.kind] };
       }
       this.markLegend(sel);
       this.canvas.style.cursor = p || seg || tip ? "pointer" : "";
@@ -925,7 +927,7 @@ class MapView {
   }
   stationTip(mx, my) {   // truck / train stations and drone ports drawn by drawNetwork, on maps that don't handle them
     if (this.opts.drawsNetwork || !NET_KEYS().some(k => this.isOn(k))) return null;
-    const st = stationAt(mx, my, this); return st ? stationPopHtml(st) : null;
+    const st = Vehicles.stationAt(mx, my, this); return st ? Vehicles.stationPopHtml(st) : null;
   }
   // a shared source's points: skipped where the tab draws its own layer with that key
   setShared(key, pts) { if (!this.ownKeys.has(key) && this.layers.some(l => l.key === key)) this.setPoints(key, pts); }
@@ -974,7 +976,7 @@ class MapView {
     try { localStorage.setItem(this.storeKey, JSON.stringify(Object.fromEntries(this.layers.map(x => [x.key, x.on])))); } catch {}
     this.renderButtons(); this.draw();
     for (const src of SOURCES) if (src.maps.has(this)) runSource(src, src.timer?.ms || 30000);   // a layer just switched on: fetch it now
-    wakePolls();   // the vehicle paths / stations polls in index.html
+    wakePolls();   // the vehicle paths / stations polls
   }
   swatch(l) {
     if (l.swatchHtml) return l.swatchHtml;
@@ -992,7 +994,7 @@ class MapView {
     // a shared layer whose data hasn't been fetched yet (it's off): "–", not 0, so it doesn't look empty
     const src = !l.own && SOURCES.find(x => x.owns(l.key));
     if (src && !src.loaded) return "–";
-    if (!l.own && NET_KEYS().includes(l.key) && !paths.length && !rails.length && !truckStations.length) return "–";
+    if (!l.own && NET_KEYS().includes(l.key) && !Vehicles.hasNetworkData()) return "–";
     return l.count ? l.count() : (this.points[l.key] || []).length;
   }
   // what the markers on this map mean: status colours of the status-coloured layers that are on, then a key for the
@@ -1244,7 +1246,7 @@ class MapView {
       if (this.opts.powerNet) { ctx.save(); drawPowerLines(this, this.opts.powerNet); ctx.restore(); }
       if (this.opts.logistics) { ctx.save(); drawLogistics(this, this.opts.logistics, this.opts.highlight?.(), this.hoverNet); ctx.restore(); }   // under everything else
       if (this.opts.hypertubes) { ctx.save(); drawHypertubes(this, this.opts.hypertubes); ctx.restore(); }
-      if (!this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) { ctx.save(); drawNetwork(this, k => this.isOn(k)); ctx.restore(); }
+      if (!this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) { ctx.save(); Vehicles.drawNetwork(this, k => this.isOn(k)); ctx.restore(); }
       if (this.opts.draw) { ctx.save(); this.opts.draw(ctx, performance.now(), this); ctx.restore(); }
     };
     under();
@@ -1417,5 +1419,5 @@ class MapView {
   }
 }
 
-const NET_KEYS = () => networkLayers().map(l => l.key);
+const NET_KEYS = () => Vehicles.networkLayers().map(l => l.key);
 SOURCES.push(Players, Logistics, PowerNet, Storage, Hyper, FactorySrc, VehSrc, ResSrc);
