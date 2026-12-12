@@ -3,7 +3,7 @@
 //  - stacked panels (a column):        the gap trades height
 //  - side-by-side panels / top tiles:  the gap trades width (tile height follows their content)
 //  - the map:                          drag its left edge; one width for every tab, so the map stays put when you change tabs
-// Sizes are remembered per browser (localStorage "ft.rs" and "ft.mapw"). Phones / touch: no handles, normal layout.
+// Sizes are remembered per browser (localStorage "ft.rs" and "ft.mapw"). Narrow windows: no handles, normal layout.
 
 const Resize = (() => {
   // [name, selector inside the tab, direction, gap px]. A selector can match several containers (numbered in order).
@@ -19,7 +19,7 @@ const Resize = (() => {
   let store = {};
   try { store = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} };
-  const desktop = matchMedia("(min-width: 1200px) and (hover: hover) and (pointer: fine)");
+  const desktop = matchMedia("(min-width: 1200px)");
 
   const parts = c => [...c.children].filter(el => !el.classList.contains("rs-h"));
   // how small a panel can go: stacked panels down to their title bar (a row of cards: its tallest title bar),
