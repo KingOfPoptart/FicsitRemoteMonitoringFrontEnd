@@ -18,7 +18,7 @@ const COLLECTIBLES = [
   { name: "Blue Power Slug", total: 596, color: "#3987e5", note: "1 power shard each" },
   { name: "Yellow Power Slug", total: 389, color: "#c98500", note: "2 power shards each" },
   { name: "Purple Power Slug", total: 257, color: "#d55181", note: "5 power shards each" },
-  { name: "Hard Drive", total: null, color: "#f2c14e", note: "alternate recipes via MAM research" },
+  { name: "Hard Drive", total: 118, color: "#f2c14e", note: "alternate recipes via MAM research" },
 ];
 const COL_LAYER = name => name === "Hard Drive" ? "harddrive" : name === "Somersloop" ? "sloop" : name === "Mercer Sphere" ? "sphere" : "slug";
 const fmtDur = mins => !isFinite(mins) || mins < 0 ? "–" : mins < 1 ? "<1 min" : mins < 60 ? `${Math.round(mins)} min` : mins < 48 * 60 ? `${(mins / 60).toFixed(1)} h` : `${(mins / 1440).toFixed(1)} days`;
@@ -48,7 +48,8 @@ function milestoneTiers(schematics) {
   return Object.values(tiers).sort((a, b) => a.tier - b.tier);
 }
 
-// Drop pods report all crash sites, unlike the remaining-only artifact endpoints.
+// FRM lists every crash site that still exists, looted or not. A looted pod that was dismantled is gone from the list,
+// so its length is not the total: what counts as found is the total minus the pods that still hold a drive.
 function validDropPods(value) {
   return Array.isArray(value) && value.every(p => p && typeof p.Looted === "boolean");
 }
@@ -83,8 +84,7 @@ const Progression = (() => {
       const r = res[i];
       if (e === "getDropPod") {
         if (r.status === "fulfilled" && validDropPods(r.value)) {
-          // Normalize the all-pods response to the remaining-only collectible format.
-          COLLECTIBLES.find(c => c.name === "Hard Drive").total = r.value.length;
+          // Keep only the unlooted ones, like the other collectibles' endpoints.
           data[e] = remainingDropPods(r.value).map(p => ({ ...p, Name: "Hard Drive" }));
           dropPodState = "ready";
         } else {
@@ -203,10 +203,10 @@ const Progression = (() => {
     const tapped = nodes.filter(n => n.Exploited).length;
     return `
       <h3>Collectibles found</h3>
-      <div class="hbars">${COLLECTIBLES.map(c => { const ready = loaded && c.total != null, found = ready ? c.total - left(c.name) : 0;
+      <div class="hbars">${COLLECTIBLES.map(c => { const pods = c.name === "Hard Drive", ready = loaded && (!pods || data.getDropPod), found = ready ? c.total - left(c.name) : 0;
         return `<div class="hb${ui.node === c.name ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · click to find the ones still out there"><div class="hb-label"><span class="with-icon">${icon(c.name, "icon sm")}<span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
-          <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${ready && c.total ? found / c.total * 100 : 0}%;background:var(--s1)"></i></div>
-          <div class="hb-val"${c.total == null && dropPodState === "unavailable" ? ' title="Drop-pod data unavailable"' : ""}>${ready ? `<b>${found}</b> <span class="muted">/ ${c.total}</span>` : c.total == null && dropPodState === "unavailable" ? "unavailable" : "…"}</div></div>`; }).join("")}</div>
+          <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${found / c.total * 100}%;background:var(--s1)"></i></div>
+          <div class="hb-val"${pods && dropPodState === "unavailable" ? ' title="Drop-pod data unavailable"' : ""}>${ready ? `<b>${found}</b> <span class="muted">/ ${c.total}</span>` : pods && dropPodState === "unavailable" ? "unavailable" : "…"}</div></div>`; }).join("")}</div>
       <h3>Resource nodes tapped · ${tapped} of ${nodes.length} <span class="muted sub">(incl. wells and geysers)</span></h3>
       <div class="hbars">${[...byRes.values()].sort((a, b) => b.tapped - a.tapped || a.name.localeCompare(b.name)).map(r =>
         `<div class="hb${ui.node === r.name ? " on" : ""}" data-node="${esc(r.name)}" title="Click to show only ${esc(r.name)} on the map"><div class="hb-label"><span class="with-icon">${icon(r.name, "icon sm")}<span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
