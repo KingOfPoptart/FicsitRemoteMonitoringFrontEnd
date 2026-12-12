@@ -118,31 +118,6 @@ def icon_files():
     return icons
 
 
-def image_files():
-    images = {f"/img/{name}.png": filename for name, filename in VEHICLE_IMAGES.items()}
-    images.update({f"/img/icons/{name}": filename for name, filename in icon_files().items()})
-    return images
-
-
-def build_index(images):
-    urls = wiki_urls(sorted(set(images.values())))
-    missing = sorted(set(images.values()) - urls.keys())
-    if missing:
-        print(f"Not on the wiki: {', '.join(missing)}")
-    for url in urls.values():
-        parsed = urllib.parse.urlsplit(url)
-        if (not url.isascii() or parsed.scheme != "https" or parsed.netloc != "satisfactory.wiki.gg"
-                or not parsed.path.startswith("/images/") or any(ord(c) < 32 or ord(c) == 127 for c in url)):
-            raise ValueError(f"Unexpected wiki image URL: {url!r}")
-    return {path: urls[name] for path, name in sorted(images.items()) if name in urls}
-
-
-def refresh_wiki_images():
-    index = build_index(image_files())
-    (ROOT / "wiki-images.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wiki image index: {len(index)} URLs")
-
-
 def fetch_images():
     download({ROOT / "img" / f"{name}.png": f for name, f in VEHICLE_IMAGES.items()}, 96, "vehicle pictures")
 
@@ -161,9 +136,6 @@ if __name__ == "__main__":
     else:
         print("map.avif: skipped (pass --game-dir to copy it from your FRM install)")
     if not args.skip_images:
-        refresh_wiki_images()
         fetch_images()
         fetch_icons()
-    else:
-        refresh_wiki_images()
     sys.exit(0)
