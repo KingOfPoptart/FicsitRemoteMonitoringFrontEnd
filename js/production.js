@@ -11,11 +11,13 @@ const Production = (() => {
     nopower: { label: "No power", color: "var(--bad)", title: "Fuse tripped, disconnected, or not receiving power" },
     starved: { label: "Starved", color: "var(--serious)", title: "Stopped: waiting for input" },
     full:    { label: "Output full", color: "var(--info)", title: "Stopped: output is backed up" },
+    backed:  { label: "Running, output full", color: "var(--info)", title: "Running now and then: its output is backed up, so it only runs when there's room for more" },
     partial: { label: `Running <${RUN_OK}%`, color: "var(--warn)", title: `Running, but below ${RUN_OK}% productivity (input arrives too slowly or output backs up now and then)` },
     running: { label: `Running ≥${RUN_OK}%`, color: "var(--ok)", title: `Running at ${RUN_OK}% productivity or more` },
     paused:  { label: "Paused", color: "var(--muted)", title: "Switched off (standby)" },
     norecipe:{ label: "No recipe", color: "var(--muted)", title: "No recipe set" },
   };
+  const WORKING = ["running", "backed", "partial"];   // producing; everything else is stopped
   const WASTE = { "Uranium Fuel Rod": ["Uranium Waste", 50], "Plutonium Fuel Rod": ["Plutonium Waste", 10] };
 
   let machines = [], items = new Map(), loaded = false, timer = null;
@@ -57,8 +59,8 @@ const Production = (() => {
       mw: m.PowerInfo?.PowerConsumed || 0, maxMw: m.PowerInfo?.MaxPowerConsumed || 0, circuit: m.PowerInfo?.CircuitGroupID, circuitId: m.PowerInfo?.CircuitID,
       fuse: !!m.PowerInfo?.FuseTriggered, inv: { in: m.InputInventory || [], out: m.OutputInventory?.length ? m.OutputInventory : m.production || [] }, loc: m.location };
     o.status = machineStatus({ ...m, eff }, o);
-    if (o.status === "partial" && outputs.length === 1 && stuckOn(o)?.kind === "full") o.status = "full";
-    if (o.status !== "running" && o.status !== "partial") o.eff = m.IsConfigured && !m.IsPaused ? eff : 0;
+    if (o.status === "partial" && outputs.length === 1 && stuckOn(o)?.kind === "full") o.status = "backed";   // makes more than is used: nothing wrong with it
+    if (!WORKING.includes(o.status)) o.eff = m.IsConfigured && !m.IsPaused ? eff : 0;
     return o;
   }
 
@@ -209,7 +211,7 @@ const Production = (() => {
   const statusPill = s => `<span class="pill" style="color:${M_STATUS[s].color};background:color-mix(in srgb, ${M_STATUS[s].color} 14%, transparent)" title="${M_STATUS[s].title}">${M_STATUS[s].label}</span>`;
   // the pill, plus what the machine is stuck on (backed-up output / missing input) when it's stopped or slow
   function statusCell(r) {
-    const s = r.status === "full" || r.status === "starved" || r.status === "partial" ? stuckOn(r) : null;
+    const s = ["full", "backed", "starved", "partial"].includes(r.status) ? stuckOn(r) : null;
     if (!s) return statusPill(r.status);
     const what = s.kind === "full" ? "Output full" : "Waiting for";
     return statusPill(r.status) + `<div class="stuck" title="${what}: ${esc(s.items.map(i => i.name).join(", "))}">` +
@@ -247,7 +249,7 @@ const Production = (() => {
     // "Machines" is a reset, so it's never shown as active
     all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; ui.mode = "all"; pollHistory(); } },
     production: bldAct(false), extractors: bldAct(true),
-    working: statusAct(() => ["running", "partial"]), partial: statusAct(() => ["partial"]),
+    working: statusAct(() => WORKING), partial: statusAct(() => ["partial"]), backed: statusAct(() => ["backed"]),
     stopped: statusAct(() => STOPPED),
     ...Object.fromEntries(STOPPED.map(k => [k, statusAct(() => [k])])),
     eff: sortAct("eff", 1), mw: sortAct("mw", -1),
@@ -267,7 +269,7 @@ const Production = (() => {
   function renderTiles() {
     const counts = {}; for (const k in M_STATUS) counts[k] = 0;
     machines.forEach(m => counts[m.status]++);
-    const active = counts.running + counts.partial, configured = machines.filter(m => m.status !== "norecipe" && m.status !== "paused");
+    const active = WORKING.reduce((a, k) => a + counts[k], 0), configured = machines.filter(m => m.status !== "norecipe" && m.status !== "paused");
     const avgEff = configured.length ? configured.reduce((a, m) => a + m.eff, 0) / configured.length : 0;
     const mw = machines.reduce((a, m) => a + m.mw, 0);
     const shorts = [...items.values()].filter(it => it.net < -Math.max(0.01, it.prod * 0.015)).length;
@@ -277,7 +279,7 @@ const Production = (() => {
       tile("all", "Show all machines (clear filters)", `<div class="t-label">Machines</div><div class="t-val">${fmtNum(machines.length)}</div>
         <div class="t-sub">${tl("production", `${fmtNum(machines.filter(m => !m.extractor).length)} production`, "Show only production machines")} · ${tl("extractors", `${fmtNum(machines.filter(m => m.extractor).length)} extractors`, "Show only extractors")}</div>`) +
       tile("working", "Show machines that are running", `<div class="t-label">Working</div><div class="t-val">${fmtNum(active)} <small>${pct(active / Math.max(1, machines.length) * 100)}</small></div>
-        <div class="t-sub">${tl("partial", `${counts.partial} below ${RUN_OK}% productivity`, `Show only machines below ${RUN_OK}% productivity`)}</div>`) +
+        <div class="t-sub">${tl("partial", `${counts.partial} below ${RUN_OK}% productivity`, `Show only machines below ${RUN_OK}% productivity`)}${counts.backed ? " · " + tl("backed", `${counts.backed} output full`, "Show only running machines whose output is backed up") : ""}</div>`) +
       tile("stopped", "Show machines that are stopped", `<div class="t-label">Stopped</div><div class="t-val">${fmtNum(machines.length - active)}</div><div class="t-sub">${idle || "none"}</div>`) +
       tile("eff", "Sort machines by productivity, lowest first (average of machines that have a recipe and aren't paused)",
         `<div class="t-label">Average productivity</div><div class="t-val">${pct(avgEff)}</div><div class="t-sub">${bar(avgEff / 100, "var(--s1)")}across active machines</div>`) +
@@ -294,8 +296,9 @@ const Production = (() => {
     const n = list => list.reduce((a, k) => a + (sc[k] || 0), 0);
     return [
       { v: "all", label: "All", st: [], n: machines.length, title: "Every machine" },
-      { v: "working", label: "Working", st: ["running", "partial"], title: "Running or partly running" },
+      { v: "working", label: "Working", st: WORKING, title: "Running or partly running" },
       { v: "partial", label: M_STATUS.partial.label, st: ["partial"], dot: M_STATUS.partial.color, title: M_STATUS.partial.title },
+      ...(sc.backed ? [{ v: "backed", label: M_STATUS.backed.label, st: ["backed"], dot: M_STATUS.backed.color, title: M_STATUS.backed.title }] : []),
       { v: "stopped", label: "Stopped", st: STOPPED, title: "Not producing, for any reason" },
       ...STOPPED.filter(k => sc[k]).map(k => ({ v: k, label: M_STATUS[k].label, st: [k], dot: M_STATUS[k].color, title: M_STATUS[k].title })),
     ].map(o => ({ ...o, n: o.n ?? n(o.st) }));
@@ -426,7 +429,7 @@ const Production = (() => {
     return starved.length ? { kind: "starved", items: starved } : null;
   }
   function whyPop(m) {
-    if (m.status === "nopower") return Pop.powerWhy({ CircuitID: m.circuitId, FuseTriggered: m.fuse });
+    if (m.status === "nopower") return Pop.powerWhy({ CircuitID: m.circuitId, FuseTriggered: m.fuse }) || Pop.why("bad", "No power: nothing is reaching it from its grid");
     if (m.status === "norecipe" || m.status === "paused" || m.eff >= 99.5) return "";
     const lost = o => Pop.short(o.cur, o.max, unitOf(o.name)), s = stuckOn(m);
     if (s?.kind === "full") return Pop.why("info", `Output full: ${s.items.map(o => esc(o.name)).join(", ")}${lost(s.items[0])}`);
@@ -442,7 +445,7 @@ const Production = (() => {
       const purity = base ? PURITY[Math.round(out.max / (clock / 100) / base * 2) / 2] : null;
       html += popSection(`Extracting ${out.name}`) +
         // FRM's current rate is the game's productivity average, so it lags: a stopped extractor reads 0 now
-        popRow("Right now", ["running", "partial"].includes(m.status) ? perMin(out.cur, out.name) : `0 <small>${unitOf(out.name)} · ${st.label.toLowerCase()}</small>`) +
+        popRow("Right now", WORKING.includes(m.status) ? perMin(out.cur, out.name) : `0 <small>${unitOf(out.name)} · ${st.label.toLowerCase()}</small>`) +
         popRow("Last 10 min", h?.m10 != null ? perMin(h.m10, out.name) : `<span class="muted">collecting…</span>`) +
         popRow(h && h.mins < 55 ? `Last ${Math.max(1, Math.round(h.mins))} min` : "Last hour", h?.m60 != null ? perMin(h.m60, out.name) : `<span class="muted">collecting…</span>`) +
         popRow(`Max at ${pct(clock)} clock`, perMin(out.max, out.name)) +
@@ -573,7 +576,7 @@ const Production = (() => {
   }
 
   return {
-    snapshot, isShort, M_STATUS, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: id => machines.find(m => m.id === id),   // the Overview map uses the same machine hover
+    snapshot, isShort, M_STATUS, WORKING, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: id => machines.find(m => m.id === id),   // the Overview map uses the same machine hover
     show() {
       if (!itemTable) init();
       poll(); pollHistory();

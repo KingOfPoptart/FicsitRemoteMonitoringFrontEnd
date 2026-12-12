@@ -221,7 +221,7 @@ const Power = (() => {
   };
   const usePop = u => { const pi = u.PowerInfo || {}, off = noPower(pi), on = pi.PowerConsumed > 0.11;
     return Pop.head(u.Name, { id: shortId(u.ID), sub: "uses power", status: off ? "No power" : on ? "Drawing power" : "Idle",
-                              color: off ? "var(--bad)" : on ? POWER_COLOR : "var(--muted)" }) + Pop.powerWhy(pi) +
+                              color: off ? "var(--bad)" : on ? POWER_COLOR : "var(--muted)" }) + (Pop.powerWhy(pi) || (off ? Pop.why("bad", "No power: nothing is reaching it from its grid") : "")) +
       Pop.sec("Power") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.grid(pi.CircuitID) + Pop.where(u.location); };
 
   async function pollHistory() {

@@ -149,7 +149,7 @@ const Overview = (() => {
 
     // ---- Production: status mix, top products, shortfalls
     if (prod) {
-      const ms = prod.machines, working = ms.filter(m => m.status === "running" || m.status === "partial").length;
+      const ms = prod.machines, working = ms.filter(m => Production.WORKING.includes(m.status)).length;
       const cfg = ms.filter(m => m.status !== "norecipe" && m.status !== "paused");
       const avg = cfg.length ? cfg.reduce((a, m) => a + m.eff, 0) / cfg.length : 0;
       const S = Production.M_STATUS, cnt = {}; ms.forEach(m => cnt[m.status] = (cnt[m.status] || 0) + 1);
@@ -205,7 +205,7 @@ const Overview = (() => {
 
     renderLogistics();
     $("statsOv").innerHTML = (gs.length ? `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>/ ${fmtNum(tot("PowerCapacity"))} MW</span>` : "") +
-      (prod ? `<span class="stat"><b>${prod.machines.filter(m => m.status === "running" || m.status === "partial").length}</b>machines working</span>` : "") +
+      (prod ? `<span class="stat"><b>${prod.machines.filter(m => Production.WORKING.includes(m.status)).length}</b>machines working</span>` : "") +
       `<span class="stat"><b>${veh.length}</b>vehicles</span>`;
   }
 
