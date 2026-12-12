@@ -99,8 +99,8 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 
 ### Power
 ![Power](docs/screenshots/power.png)
-- **All grids** together or one grid at a time. Grids are named after what powers them, biggest share first, with used / max: "Nuclear 200/2,000 MW", "Coal 1", "Coal 2"; grids with no generators come last.
-- The in-game power graph's numbers (capacity, production, consumption, max consumption) plus headroom, batteries and fuse state.
+- **All grids** together or one grid at a time. Grids are named after the generators on them, biggest capacity first, with used / present capacity: "Nuclear (200/2,000 MW)", "Coal #1", "Coal #2"; grids with no generators come last.
+- The in-game power graph's numbers (capacity, production, consumption, max consumption) plus max capacity (every connected generator running flat out), headroom, batteries and fuse state.
 - **Power & batteries**: the power graph with a stored-charge graph (MWh) under it on the same time axis, beside a battery readout like the in-game Power Storage panel: charge gauge and %, time until full (or empty while draining), stored charge (e.g. 3,300 / 3,300 MWh) and charge rate.
 - **Generators & switches** in one table, with a filter under every column: each generator's status (including paused or full nuclear waste), output, fuel and water; each power switch's state, priority group (Undefined turns off first, then 8 … 1), what it's fed from and what it controls. Nuclear generator popups show their waste inventory. Paused generators also appear in muted colors on maps. Hover a switch to see its two sides on the map (supply blue, controlled orange).
 - Geothermal output follows its fluctuating current capacity. Generator-type history records the corrected value after the monitor restarts; older samples are unchanged.

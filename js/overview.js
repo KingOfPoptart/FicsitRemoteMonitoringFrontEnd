@@ -128,7 +128,7 @@ const Overview = (() => {
     const items = attention();
     const ICON = { bad: "⛔", warn: "⚠", ok: "✓", info: "ℹ" };
     // no tab: the "server offline" item, which flashes the connection light in the header instead of opening a tab
-    const html = items.length ? items.map(a => a.tab ? `<a class="attn ${a.level}" href="#${a.tab}"${a.powergrid ? ` data-powergrid="${esc(a.powergrid)}"` : ""}><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">${a.tab} →</span></a>`
+    const html = items.length ? items.map(a => a.tab ? `<a class="attn ${a.level}" href="#${a.tab}"${a.powergrid != null ? ` data-powergrid="${esc(a.powergrid)}"` : ""}><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">${a.tab} →</span></a>`
         : `<a class="attn ${a.level}" href="#" data-flash-dot title="Show the connection light"><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">status ↗</span></a>`).join("")
       : `<p class="muted">All good — nothing needs attention.</p>`;
     if ($("ovAttn").dataset.html !== html) { $("ovAttn").innerHTML = html; $("ovAttn").dataset.html = html; }   // only when it changes: rebuilding it swallowed clicks

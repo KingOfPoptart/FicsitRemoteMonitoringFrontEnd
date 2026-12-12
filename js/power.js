@@ -37,7 +37,7 @@ const Power = (() => {
   const grid = () => ui.grid === "all" || groups.length <= 1 ? (groups.length === 1 ? groups[0] : allGrids())
                    : groups.find(g => String(g.CircuitGroupID) === String(ui.grid)) || allGrids();
   // A grid is named after its connected generator capacity, biggest share first; types under 10% are counted as "+N".
-  // Then consumption / production: "Nuclear (200/2,000 MW)", "Nuclear+Fuel+2 (1,850/9,400 MW)".
+  // Then consumption / production: "Nuclear (200/2,000 MW)", "Nuclear + Fuel +2 (1,850/9,400 MW)".
   // No generators: "No generators · Train Station (151/151 MW)" (its most common consumer).
   const short = n => n.replace(/-Powered Generator| Generator| Power Plant| Burner$/, "");
   function genMix(g) {
@@ -46,7 +46,7 @@ const Power = (() => {
     const total = [...share.values()].reduce((a, b) => a + b, 0);
     const sorted = [...share].sort((a, b) => b[1] - a[1]);
     const main = sorted.filter(([, v], i) => i === 0 || (total && v / total >= 0.1)).map(([k]) => k);
-    return { types: sorted.length, label: main.join("+") + (sorted.length > main.length ? `+${sorted.length - main.length}` : "") };
+    return { types: sorted.length, label: main.join(" + ") + (sorted.length > main.length ? ` +${sorted.length - main.length}` : "") };
   }
   function baseName(g) {
     const mix = genMix(g);
@@ -268,7 +268,7 @@ const Power = (() => {
     const unk = capUnknown(g), cap = capOf(g), max = maxOf(g);
     const load = cap ? g.PowerConsumed / cap : 0;
     const loadColor = load > 1 ? "var(--bad)" : load > 0.9 ? "var(--warn)" : "var(--ok)";
-    const maxLoad = max ? g.PowerMaxConsumed / max : Infinity;
+    const maxLoad = max ? g.PowerMaxConsumed / max : g.PowerMaxConsumed > 0 ? Infinity : 0;   // an empty grid isn't over anything
     const maxLoadColor = maxLoad > 1 ? "var(--bad)" : maxLoad > 0.9 ? "var(--warn)" : "var(--ok)";
     const headroom = unk ? null : cap - g.PowerConsumed;
     const maxOver = !unk && g.PowerMaxConsumed > cap;
@@ -282,7 +282,7 @@ const Power = (() => {
       <div class="tile click${headroom < 0 ? " bad" : ""}" data-jump="wChartCard" title="Show power over time"><div class="t-label">Headroom</div><div class="t-val">${headroom == null ? `<span class="muted">–</span>` : mw(headroom)}</div>
         <div class="t-sub">${headroom == null ? "unknown without capacity" : headroom >= 0 ? "present capacity − present consumption" : hasBatt && g.BatteryPercent > 0 ? `<span class="bad-text">⚠ over present capacity — batteries are covering it</span>` : `<span class="bad-text">⚠ over present capacity</span>`}</div></div>
       <div class="tile click${maxOver ? " warn" : ""}" data-jump="wUseCard" title="Show max consumption by building type (lighter bars)"><div class="t-label">Max consumption</div><div class="t-val">${mw(g.PowerMaxConsumed)}</div>
-        <div class="t-sub">${bar(maxLoad, maxLoadColor)}${max ? `${pct(maxLoad * 100)} of` : "over"} max capacity${maxOver ? `<br><span class="warn-text">⚠ ${fmtNum(g.PowerMaxConsumed - cap)} MW over present capacity if everything runs at once</span>` : " if every machine ran at once"}</div></div>
+        <div class="t-sub">${bar(maxLoad, maxLoadColor)}${maxLoad === Infinity ? "over" : `${pct(maxLoad * 100)} of`} max capacity${maxOver ? `<br><span class="warn-text">⚠ ${fmtNum(g.PowerMaxConsumed - cap)} MW over present capacity if everything runs at once</span>` : " if every machine ran at once"}</div></div>
       <div class="tile click" data-jump="wGensCard" title="Show every generator, with fuel and status"><div class="t-label">Max capacity</div><div class="t-val">${mw(max)}</div><div class="t-sub">theoretical maximum capacity of every connected generator</div></div>
       <div class="tile click" data-jump="wChartCard" title="Show battery charge over time"><div class="t-label">Batteries</div>${hasBatt ? `<div class="t-val">${pct(g.BatteryPercent)} <small>of ${fmtNum(g.BatteryCapacity)} MWh</small></div>
         <div class="t-sub">${bar(g.BatteryPercent / 100, "var(--s3)")}${flow < -0.05 ? `draining ${fmtNum(-flow, 1)} MW · empty in ${esc(g.BatteryTimeEmpty)}` : g.BatteryPercent >= 99.95 ? "full" : flow < 0.05 ? "idle" : flow > 0 ? `charging ${fmtNum(flow, 1)} MW · full in ${esc(g.BatteryTimeFull)}` : `draining ${fmtNum(-flow, 1)} MW · empty in ${esc(g.BatteryTimeEmpty)}`}</div>`
@@ -600,7 +600,7 @@ const Power = (() => {
   }
 
   function selectGrid(grid) {
-    ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); map?.fit(); 
+    ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); map?.fit();
   }
 
   function selectRange(range) {
