@@ -372,13 +372,21 @@ function pstorageTip(x) {
 function drawPowerLines(mv, keep) {
   if (!mv.isOn("wires") || !PowerNet.wires.length) return;
   const ctx = mv.ctx; ctx.lineWidth = Math.max(0.7, Math.min(1.8, mv.view.s * 2));
+  // red when the grid is off: fuse tripped, or nothing to power it (no capacity, no production, no charge in its batteries)
+  const off = new Set((PowerNet.grids || []).filter(g => g.FuseTriggered ||
+    !(g.PowerCapacity > 0 || g.PowerProduction > 0 || (g.BatteryCapacity > 0 && g.BatteryPercent > 0))).map(g => g.CircuitGroupID));
+  const nopower = circuits => off.size > 0 && (circuits || []).some(c => off.has(PowerNet.groupOf.get(c)));
   for (const faded of [true, false]) {   // lines off the highlighted grid first, faint; then the rest on top
-    ctx.strokeStyle = faded ? "rgba(242,214,78,.12)" : "rgba(242,214,78,.7)"; ctx.beginPath();
-    for (const w of PowerNet.wires) {
-      if (!keep(w.circuits) || !!mv.opts.fade?.(w) !== faded) continue;
-      const a = mv.toScreen(w.a), b = mv.toScreen(w.b); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    for (const bad of [false, true]) {   // yellow first; unpowered/tripped red on top so it reads clearly
+      ctx.strokeStyle = bad ? (faded ? "rgba(239,95,95,.22)" : "rgba(239,95,95,.7)")
+                            : (faded ? "rgba(242,214,78,.12)" : "rgba(242,214,78,.7)");
+      ctx.beginPath();
+      for (const w of PowerNet.wires) {
+        if (!keep(w.circuits) || !!mv.opts.fade?.(w) !== faded || nopower(w.circuits) !== bad) continue;
+        const a = mv.toScreen(w.a), b = mv.toScreen(w.b); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 }
 

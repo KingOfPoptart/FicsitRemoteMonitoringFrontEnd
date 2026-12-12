@@ -106,7 +106,7 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - Geothermal output follows its fluctuating current capacity. Generator-type history records the corrected value after the monitor restarts; older samples are unchanged.
 - **Grid layout**: each grid's sections, following the switches out from the generators.
 - Generation by generator type and consumption by building type, beside the grid layout.
-- A map of the power network: lines, poles, wall outlets, towers, switches and power storage, with the selected grid bright and the rest faded.
+- A map of the power network: lines (red when their grid has no power or its fuse tripped, on every map), poles, wall outlets, towers, switches and power storage, with the selected grid bright and the rest faded.
 
 ### Belts
 ![Belts](docs/screenshots/belts.png)
