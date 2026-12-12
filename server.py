@@ -289,6 +289,15 @@ def fuel_scale(prod_stats, factories, generators, fuel_of):
     return scale
 
 
+def generator_output(g):
+    """Current generator output; geothermal reports its fluctuating base power as production capacity."""
+    if g.get("IsPaused") or (g.get("PowerInfo") or {}).get("FuseTriggered"):
+        return 0
+    if "geothermal" in (g.get("ClassName") or "").lower():
+        return g.get("ProductionCapacity") or 0
+    return g.get("RegulatedDemandProd") or 0
+
+
 def generator_burn(g, fuel_of=loaded_fuel, scale=None):
     """[(item, per min)] a generator uses right now; negative = produced (nuclear waste)."""
     out = []
@@ -1108,7 +1117,7 @@ def recorder():
                 fac, ext, gens = frm_json("getFactory", live=True), frm_json("getExtractor", live=True), frm_json("getGenerators", live=True)
                 gen = {}
                 for g in gens:
-                    gen[g["Name"]] = gen.get(g["Name"], 0) + (g.get("RegulatedDemandProd") or 0)
+                    gen[g["Name"]] = gen.get(g["Name"], 0) + generator_output(g)
                 try:
                     ps = frm_json("getProdStats", live=True)
                 except Exception:
