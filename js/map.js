@@ -687,6 +687,28 @@ const STATION_LAYER = { truck: "truckStations", train: "trainStations", drone: "
 
 const MAP_TABS = ["overview", "vehicles", "production", "power", "belts", "pipes", "sink", "progression"];
 
+// Caves (js/caves.js, worked out from the game's own map files by tools/caves): the ground each one covers, and a marker
+// at every way in. They never change, so there is nothing to poll.
+const CAVE_COLOR = "#f2c14e";
+const caveLayers = () => [
+  { key: "caves", group: "Caves", label: "Caves", swatch: `background:color-mix(in srgb, ${CAVE_COLOR} 25%, transparent);border:1.5px solid ${CAVE_COLOR};width:9px;height:9px;box-sizing:border-box`, count: () => CAVES.length },
+  { key: "caveIn", group: "Caves", label: "Cave entrances", color: CAVE_COLOR, size: 3.5, shape: "ring", fixed: true },
+];
+const caveEntrances = () => CAVES.flatMap((c, i) => c.entrances.map((e, k) => ({ id: `cave${i}.${k}`, x: e.x, y: e.y, label: e.roof ? "Cave entrance (from above)" : "Cave entrance",
+  tip: () => Pop.head("Cave entrance", { sub: e.roof ? "a hole in the roof: you drop in" : "you can walk in" }) +
+    Pop.row("Opening", `${fmtNum(e.w)} × ${fmtNum(e.h)}${Pop.unit("m")}`) + Pop.where(e) + Pop.sec("The cave") + Pop.row("Entrances", fmtNum(c.entrances.length)) +
+    Pop.row("Area", `${fmtNum(c.area)}${Pop.unit("m²")}`) + Pop.row("Height", `${fmtNum(c.bottom)} to ${fmtNum(c.top)}${Pop.unit("m")}`) })));
+function drawCaves(mv) {
+  const { ctx } = mv;
+  ctx.lineWidth = Math.max(0.8, 1.2 * Math.sqrt(mv.view.s / 0.3)); ctx.strokeStyle = CAVE_COLOR; ctx.fillStyle = "rgba(242,193,78,.12)"; ctx.lineJoin = "round";
+  for (const c of CAVES) {
+    const loops = c.ip || (c.ip = c.outlines.map(o => o.map(([x, y]) => worldToImg(x, y))));
+    ctx.beginPath();
+    for (const o of loops) { o.forEach((p, i) => { const s = mv.toScreen(p); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); }); ctx.closePath(); }
+    ctx.fill("evenodd"); ctx.stroke();   // later loops are pillars inside the first
+  }
+}
+
 class MapView {
   static all = []; static pending = null; static last = null;
   // the legend is on or off for every map at once (Legend button, saved)
@@ -717,7 +739,7 @@ class MapView {
     this.ownKeys = new Set(opts.layers.map(l => l.key));
     const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles" }, ...networkLayers(),
                     ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
-                    ...hypertubeLayers(opts.hypertubes), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
+                    ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
     this.points = {}; this.hoverId = null; this.focus = null; this.fitted = false;
@@ -823,6 +845,7 @@ class MapView {
     mapImg.addEventListener("load", () => this.draw());
     this.renderButtons();
     for (const src of SOURCES) src.attach(this);
+    this.setPoints("caveIn", caveEntrances());
     if (opts.animate) {   // repaint while something moves (capped at ~30 fps), never while the map isn't on screen
       let last = 0, was = false;
       const loop = t => {
@@ -911,8 +934,8 @@ class MapView {
     }
     return best && { seg: best, d: bd * this.view.s, key: bestKey };   // distance in screen px
   }
-  // what "Fit" frames: visible points, not counting top layers (players), who arrive first and are always in one spot
-  framePoints() { return this.layers.filter(l => l.on && !l.top).flatMap(l => this.points[l.key] || []); }
+  // what "Fit" frames: visible points, not counting top layers (players) and fixed ones (caves), who arrive first and don't say where the factory is
+  framePoints() { return this.layers.filter(l => l.on && !l.top && !l.fixed).flatMap(l => this.points[l.key] || []); }
   all(visibleOnly) { return this.layers.filter(l => !visibleOnly || l.on).flatMap(l => this.points[l.key] || []); }
   find(id) { return this.all(false).find(p => p.id === id); }
   // turn layers on/off ({ key: bool }), remember it, redraw
@@ -1182,6 +1205,7 @@ class MapView {
       ctx.fillStyle = `rgba(10,12,16,${this.opts.dim ?? 0.45})`; ctx.fillRect(0, 0, r.width, r.height);
     }
     const under = () => {   // lines and the tab's own drawing, under the markers
+      if (this.isOn("caves")) { ctx.save(); drawCaves(this); ctx.restore(); }
       if (this.opts.powerNet) { ctx.save(); drawPowerLines(this, this.opts.powerNet); ctx.restore(); }
       if (this.opts.logistics) { ctx.save(); drawLogistics(this, this.opts.logistics, this.opts.highlight?.(), this.hoverNet); ctx.restore(); }   // under everything else
       if (this.opts.hypertubes) { ctx.save(); drawHypertubes(this, this.opts.hypertubes); ctx.restore(); }
