@@ -136,7 +136,7 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 ### Progression
 ![Progression](docs/screenshots/progression.png)
 - Space Elevator phase with each part's delivered amount, how many are in storage, how fast the factory makes them and time to finish; the HUB's active milestone; milestones per tier (hover one to see what it unlocks: buildings, recipes and the machine that makes each, equipment, and what it still costs); MAM research; alternate recipes, AWESOME Shop and coupons.
-- Collectibles found (Somersloops, Mercer Spheres, power slugs) and resource nodes tapped. Click one to find the ones still out there on the map.
+- Collectibles found (Somersloops, Mercer Spheres, power slugs, Hard Drives) and resource nodes tapped. Click one to find the ones still out there on the map.
 
 ### Inventory
 ![Inventory](docs/screenshots/inventory.png)
