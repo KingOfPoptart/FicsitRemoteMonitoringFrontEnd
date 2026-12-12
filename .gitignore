@@ -3,6 +3,8 @@ map.avif
 img/
 
 __pycache__/
+tools/caves/bin/
+tools/caves/obj/
 *.pyc
 .DS_Store
 Thumbs.db
