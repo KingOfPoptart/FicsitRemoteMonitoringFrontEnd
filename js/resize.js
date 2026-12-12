@@ -3,7 +3,7 @@
 //  - stacked panels (a column):        the gap trades height
 //  - side-by-side panels / top tiles:  the gap trades width (tile height follows their content)
 //  - the map:                          drag its left edge; one width for every tab, so the map stays put when you change tabs
-// Sizes are remembered per browser (localStorage "ft.rs" and "ft.mapw"). Phones / touch: no handles, normal layout.
+// Sizes are remembered per browser (localStorage "ft.rs" and "ft.mapw"). Narrow windows: no handles, normal layout.
 
 const Resize = (() => {
   // [name, selector inside the tab, direction, gap px]. A selector can match several containers (numbered in order).
@@ -19,7 +19,7 @@ const Resize = (() => {
   let store = {};
   try { store = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} };
-  const desktop = matchMedia("(min-width: 1200px) and (hover: hover) and (pointer: fine)");
+  const desktop = matchMedia("(min-width: 1200px)");
 
   const parts = c => [...c.children].filter(el => !el.classList.contains("rs-h"));
   // how small a panel can go: stacked panels down to their title bar (a row of cards: its tallest title bar),
@@ -103,11 +103,13 @@ const Resize = (() => {
   applyMapW();
 
   // ---- dragging -------------------------------------------------------------------------------------------------
+  // pointer events, so touch screens and pinch input (Vision Pro) can drag too; the handles have touch-action: none
   let drag = null;
-  document.addEventListener("mousedown", e => {
-    if (e.button !== 0 || !desktop.matches) return;
-    const h = e.target instanceof Element && e.target.closest(".rs-h, .rs-map"); if (!h) return;
-    e.preventDefault();
+  const handleAt = e => e.target instanceof Element && e.target.closest(".rs-h, .rs-map");
+  document.addEventListener("mousedown", e => { if (e.button === 0 && desktop.matches && handleAt(e)) e.preventDefault(); });   // no text selection
+  document.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || !e.isPrimary || !desktop.matches) return;
+    const h = handleAt(e); if (!h) return;
     if (h.classList.contains("rs-map")) {
       const panel = h.closest("main").querySelector(":scope > .map-panel");
       drag = { map: true, h, x: e.clientX, w: panel.getBoundingClientRect().width };
@@ -119,8 +121,8 @@ const Resize = (() => {
     h.classList.add("drag");
     document.body.classList.add("rs-dragging", drag.map || !drag.v ? "rs-col" : "rs-row");
   });
-  addEventListener("mousemove", e => {
-    if (!drag) return;
+  addEventListener("pointermove", e => {
+    if (!drag || !e.isPrimary) return;
     if (drag.map) {
       drag.moved = true;
       const w = Math.max(360, Math.min(innerWidth - 500, drag.w - (e.clientX - drag.x)));
@@ -141,8 +143,8 @@ const Resize = (() => {
     ps.forEach((p, k) => setSize(p, drag.v ? "height" : "width", next[k]));
     markMin(drag.c, next, mins); drag.last = next;
   });
-  addEventListener("mouseup", () => {
-    if (!drag) return;
+  const endDrag = e => {
+    if (!drag || !e.isPrimary) return;
     if (!drag.moved) ;   // a click (or half of a double-click): nothing to save
     else if (drag.map) {
       const w = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--mapw"));
@@ -156,7 +158,8 @@ const Resize = (() => {
     drag.h.classList.remove("drag");
     document.body.classList.remove("rs-dragging", "rs-col", "rs-row");
     drag = null;
-  });
+  };
+  addEventListener("pointerup", endDrag); addEventListener("pointercancel", endDrag);
   // double-click a gap: that group goes back to the default layout
   document.addEventListener("dblclick", e => {
     const h = e.target instanceof Element && e.target.closest(".rs-h, .rs-map"); if (!h) return;
