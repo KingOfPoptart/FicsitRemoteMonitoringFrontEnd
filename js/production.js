@@ -373,7 +373,7 @@ const Production = (() => {
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
     for (const m of vm) if (m.loc) {
       const key = byType.has("b:" + m.building) ? "b:" + m.building : "b:Other";
-      byType.get(key).push({ id: m.id, x: m.loc.x, y: m.loc.y, color: M_STATUS[m.status].color, st: m.status,
+      byType.get(key).push({ id: m.id, x: m.loc.x, y: m.loc.y, z: m.loc.z, color: M_STATUS[m.status].color, st: m.status,
         label: `${m.building}${m.recipe ? " · " + m.recipe : ""} · ${M_STATUS[m.status].label}` });
     }
     for (const [key, pts] of byType) map.setPoints(key, pts);

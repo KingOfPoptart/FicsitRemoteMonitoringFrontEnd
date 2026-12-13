@@ -5,11 +5,15 @@
 using System.Numerics;
 using System.Text.Json;
 
-record Entrance(Vector3 At, float Width, float Height, bool Roof, float Depth, float Size);
+record Entrance(Vector3 At, float Width, float Height, bool Roof, float Depth, float Size)
+{
+    public bool Blast;   // closed by rocks that have to be blown up
+}
 record Cave(string Name, List<List<Vector2>> Outlines, List<Entrance> Entrances, float Area, float Top, float Bottom)
 {
     public HashSet<(int, int)> Plan = [];   // the 2 m squares of the map it covers
     public float Depth, Volume; public bool Cut, Marked;   // m to its farthest point from the outside; cut off by the edge of the box; in a cave volume
+    public List<Vector3> Plugs = [];   // rocks to blow up in the passages further in
 }
 
 class Finder(Game game)

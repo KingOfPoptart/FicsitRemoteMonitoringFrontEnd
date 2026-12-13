@@ -91,7 +91,7 @@ const Players = {
     for (const mv of this.maps) this.push(mv);
   },
   push(mv) {   // online: solid orange + name; offline: grey, dashed outline, "(offline)"
-    mv.setPoints("players", this.list.filter(p => p.location).map(p => ({ id: p.ID, x: p.location.x, y: p.location.y, tip: () => playerTip(this.list.find(x => x.ID === p.ID) || p),
+    mv.setPoints("players", this.list.filter(p => p.location).map(p => ({ id: p.ID, x: p.location.x, y: p.location.y, z: p.location.z, tip: () => playerTip(this.list.find(x => x.ID === p.ID) || p),
       label: `${p.Name}${p.Online ? " · online" + lookLabel(p.location.pitch) : " · offline"}`, name: p.Online ? p.Name : `${p.Name} (offline)`,
       rot: typeof p.location.rotation === "number" ? p.location.rotation - 90 : null,   // FRM: compass, 0 = north
       offline: !p.Online, color: p.Online ? PLAYER_COLOR : "#8c94a1" })));
@@ -194,11 +194,11 @@ const Logistics = {
     const hl = this.headlift, f = mv.opts.logistics;
     if (!f) return;
     const keep = ({ n }) => { const net = this.byId?.get(n); return f({ n, p: net?.p, w: net?.w }); };   // a map's filter takes pipe pieces
-    mv.setPoints("pumps", (hl?.pumps || []).filter(p => keep({ n: p.n })).map(p => ({ id: p.id, x: p.x, y: p.y, label: p.name, pump: p,
+    mv.setPoints("pumps", (hl?.pumps || []).filter(p => keep({ n: p.n })).map(p => ({ id: p.id, x: p.x, y: p.y, z: p.z * 100, label: p.name, pump: p,
       color: p.sev === "bad" ? "#ef5f5f" : p.sev === "warn" ? "#f2c14e" : p.valve ? "#99f6e4" : PIPE_COLOR[1], tip: () => pumpTip(p) })));
-    mv.setPoints("headlift", [...(hl?.runs || []).filter(r => r.sev !== "ok" && keep({ n: r.n })).map(r => ({ id: "hl:" + r.id, x: r.top.x, y: r.top.y, net: r.n, run: r,
+    mv.setPoints("headlift", [...(hl?.runs || []).filter(r => r.sev !== "ok" && keep({ n: r.n })).map(r => ({ id: "hl:" + r.id, x: r.top.x, y: r.top.y, z: r.top.z * 100, net: r.n, run: r,
                                  color: r.sev === "bad" ? "#ef5f5f" : "#f2c14e", label: HL_TEXT[r.sev], tip: () => runTip(r) })),
-                              ...(hl?.pumps || []).filter(p => p.sev !== "ok" && keep({ n: p.n })).map(p => ({ id: "hl:" + p.id, x: p.x, y: p.y, net: p.n,
+                              ...(hl?.pumps || []).filter(p => p.sev !== "ok" && keep({ n: p.n })).map(p => ({ id: "hl:" + p.id, x: p.x, y: p.y, z: p.z * 100, net: p.n,
                                  color: p.sev === "bad" ? "#ef5f5f" : "#f2c14e", label: p.name, tip: () => pumpTip(p) }))]);
   },
 };
@@ -336,7 +336,7 @@ const PowerNet = {
   },
   gridOf(circuit) { const id = this.groupOf.get(circuit); return id == null ? null : (this.grids || []).find(g => g.CircuitGroupID === id); },
   push(mv) {
-    const keep = mv.opts.powerNet, pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, ...extra };
+    const keep = mv.opts.powerNet, pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, z: o.location.z, ...extra };
     for (const k of ["poles", "outlets", "towers"])
       mv.setPoints(k, this.poles.filter(x => x.kind === k && keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: `${x.Name} · ${x.Connections} of ${x.MaxConnections} wires`, tip: () => poleTip(x) })).filter(Boolean));
     mv.setPoints("switches", this.switches.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, color: x.IsOn ? POWER_COLOR : "#6b7380",
@@ -448,7 +448,7 @@ const Storage = {
   push(mv) {
     const keep = mv.opts.storage, by = {};
     for (const l of storageLayers()) by[l.key] = [];
-    for (const s of this.list) if (keep(s)) (by[storageKey(s.type)] || (by[storageKey(s.type)] = [])).push({ id: s.id, x: s.loc.x, y: s.loc.y, label: s.type, storage: s.id, tip: () => storageTip(this.byId.get(s.id) || s) });
+    for (const s of this.list) if (keep(s)) (by[storageKey(s.type)] || (by[storageKey(s.type)] = [])).push({ id: s.id, x: s.loc.x, y: s.loc.y, z: s.loc.z, label: s.type, storage: s.id, tip: () => storageTip(this.byId.get(s.id) || s) });
     for (const [k, pts] of Object.entries(by)) mv.setPoints(k, pts);
   },
 };
@@ -500,9 +500,9 @@ const Hyper = {
   },
   push(mv) {
     const keep = mv.opts.hypertubes;
-    mv.setPoints("hents", this.entrances.filter(e => keep(e.n)).map(e => ({ id: e.id, x: e.x, y: e.y, net: e.n,
+    mv.setPoints("hents", this.entrances.filter(e => keep(e.n)).map(e => ({ id: e.id, x: e.x, y: e.y, z: e.z, net: e.n,
       color: e.fuse || !e.mw ? "var(--bad)" : TUBE_COLOR, tip: () => entranceTip(e) })));
-    mv.setPoints("hexits", this.networks.filter(n => keep(n.id)).flatMap(n => n.exits.map((x, i) => ({ id: `${n.id}:x${i}`, x: x.x, y: x.y, net: n.id,
+    mv.setPoints("hexits", this.networks.filter(n => keep(n.id)).flatMap(n => n.exits.map((x, i) => ({ id: `${n.id}:x${i}`, x: x.x, y: x.y, z: x.z, net: n.id,
       rot: x.heading - 90, tip: () => exitTip(x, n.id) }))));
   },
 };
@@ -594,16 +594,16 @@ const FactorySrc = {
     for (const f of this.listeners) f();
   },
   push(mv) {
-    const pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, ...extra }, prod = this.prod;
+    const pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, z: o.location.z, ...extra }, prod = this.prod;
     if (prod) {
-      mv.setShared("machines", prod.machines.filter(m => m.loc).map(m => ({ id: m.id, x: m.loc.x, y: m.loc.y, color: Production.M_STATUS[m.status].color, st: m.status,
+      mv.setShared("machines", prod.machines.filter(m => m.loc).map(m => ({ id: m.id, x: m.loc.x, y: m.loc.y, z: m.loc.z, color: Production.M_STATUS[m.status].color, st: m.status,
         label: `${m.building}${m.recipe ? " · " + m.recipe : ""} · ${Production.M_STATUS[m.status].label}`, tab: "production",
         tip: () => Production.machinePop(this.prod.machines.find(x => x.id === m.id) || m) })));
       mv.setShared("gens", (prod.gens || []).map(g => pt(g, { label: `${g.Name} · ${fmtNum(g.out)} MW`, color: g.status === "running" ? GEN_COLOR : Power.G_STATUS[g.status].color, st: g.status, tab: "power",
         tip: () => Power.genPop(g) })).filter(Boolean));
     }
     mv.setShared("hub", (this.d.getTradingPost || []).map(o => pt(o, { label: o.Name, tab: "progression", tip: () => hubTip(o) })).filter(Boolean));
-    if (this.sinks) mv.setShared("sinks", this.sinks.map(s => ({ id: s.id, x: s.x, y: s.y, color: s.on ? SINK_COLOR : "var(--bad)", st: s.on ? "on" : "off", tab: "sink",
+    if (this.sinks) mv.setShared("sinks", this.sinks.map(s => ({ id: s.id, x: s.x, y: s.y, z: s.z, color: s.on ? SINK_COLOR : "var(--bad)", st: s.on ? "on" : "off", tab: "sink",
       label: `AWESOME Sink · ${s.feeds.length ? `up to ${Sink.k(Sink.feedPts(s))} points/min` : "nothing traced in"}${s.on ? "" : " · no power"}`, tip: () => Sink.tip(s) })));
     mv.setShared("elevator", (this.d.getSpaceElevator || []).map(o => pt(o, { label: o.Name, tab: "progression", tip: () => elevatorTip(o) })).filter(Boolean));
   },
@@ -623,7 +623,7 @@ const VehSrc = {
     for (const f of this.listeners) f();
   },
   push(mv) {
-    mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles",
+    mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, z: v.loc.z, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles",
       label: `${v.type} ${shortId(v.id)} · ${STATUS_LABEL[v.status]}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => vehiclePop(this.list.find(x => x.id === v.id) || v) })));
   },
 };
@@ -659,7 +659,7 @@ const ResSrc = {
     for (const mv of this.maps) this.push(mv);
   },
   push(mv) {
-    const pt = (a, extra) => a.location && { id: a.ID, x: a.location.x, y: a.location.y, tab: "progression", ...extra };
+    const pt = (a, extra) => a.location && { id: a.ID, x: a.location.x, y: a.location.y, z: a.location.z, tab: "progression", ...extra };
     const col = name => Progression.COLLECTIBLES.find(c => c.name === name)?.color, arts = this.d.getArtifacts || [], nodes = this.d.getResourceNode || [];
     const nl = n => `${n.Name} · ${n.Purity}${n.NodeType !== "Node" ? " · " + n.NodeType : ""}${n.Exploited ? " · tapped" : ""}`;
     mv.setShared("sloop", arts.filter(a => a.Name === "Somersloop").map(a => pt(a, { label: "Somersloop", tip: () => Progression.collectTip(a) })).filter(Boolean));
@@ -689,15 +689,28 @@ const MAP_TABS = ["overview", "vehicles", "production", "power", "belts", "pipes
 
 // Caves (js/caves.js, worked out from the game's own map files by tools/caves): the ground each one covers, and a marker
 // at every way in. They never change, so there is nothing to poll.
-const CAVE_COLOR = "#f2c14e";
+const CAVE_COLOR = "#f2c14e", BLAST_COLOR = "#ff6b4a";
 const caveLayers = () => [
   { key: "caves", group: "Caves", label: "Caves", swatch: `background:color-mix(in srgb, ${CAVE_COLOR} 25%, transparent);border:1.5px solid ${CAVE_COLOR};width:9px;height:9px;box-sizing:border-box`, count: () => CAVES.length },
   { key: "caveIn", group: "Caves", label: "Cave entrances", color: CAVE_COLOR, size: 3.5, shape: "ring", fixed: true },
+  { key: "caveBlast", group: "Caves", label: "Blocked by rocks (blow them up)", color: BLAST_COLOR, size: 4, shape: "ring", fixed: true },
 ];
-const caveEntrances = () => CAVES.flatMap((c, i) => c.entrances.map((e, k) => ({ id: `cave${i}.${k}`, x: e.x, y: e.y, label: e.roof ? "Cave entrance (from above)" : "Cave entrance",
-  tip: () => Pop.head("Cave entrance", { sub: e.roof ? "a hole in the roof: you drop in" : "you can walk in" }) +
-    Pop.row("Opening", `${fmtNum(e.w)} × ${fmtNum(e.h)}${Pop.unit("m")}`) + Pop.where(e) + Pop.sec("The cave") + Pop.row("Entrances", fmtNum(c.entrances.length)) +
-    Pop.row("Area", `${fmtNum(c.area)}${Pop.unit("m²")}`) + Pop.row("Height", `${fmtNum(c.bottom)} to ${fmtNum(c.top)}${Pop.unit("m")}`) })));
+// how to get from one spot to another (cm): straight-line distance over the ground, compass direction, how far up or down
+function wayTo(from, to) {
+  const dx = (to.x - from.x) / 100, dy = (to.y - from.y) / 100, up = Number.isFinite(to.z) && Number.isFinite(from.z) ? Math.round((to.z - from.z) / 100) : 0, d = Math.hypot(dx, dy);
+  const deg = (Math.round(Math.atan2(dx, -dy) * 180 / Math.PI) + 360) % 360;   // 0 = north (-Y), clockwise
+  const far = d >= 999.5 ? `${(d / 1000).toFixed(1)} km` : `${fmtNum(d)} m`, climb = Math.abs(up) >= 5 ? `${fmtNum(Math.abs(up))} m ${up > 0 ? "up" : "down"}` : "";
+  return { deg, near: d < 5, text: d < 5 ? climb || "you're here" : `${far} ${Pop.compass(deg)} (${deg}°)${climb ? ` · ${climb}` : ""}` };
+}
+const caveTip = (c, at, title, sub, opening) => Pop.head(title, { sub }) + (opening ? Pop.row("Opening", `${fmtNum(at.w)} × ${fmtNum(at.h)}${Pop.unit("m")}`) : "") + Pop.where(at) + Pop.sec("The cave") +
+  Pop.row("Entrances", fmtNum(c.entrances.length) + (c.entrances.some(e => e.blast) ? ` (${fmtNum(c.entrances.filter(e => e.blast).length)} blocked)` : "")) +
+  Pop.row("Area", `${fmtNum(c.area)}${Pop.unit("m²")}`) + Pop.row("Height", `${fmtNum(c.bottom)} to ${fmtNum(c.top)}${Pop.unit("m")}`);
+const caveEntrances = () => CAVES.flatMap((c, i) => c.entrances.map((e, k) => ({ e, id: `cave${i}.${k}`, x: e.x, y: e.y, z: e.z, label: e.roof ? "Cave entrance (from above)" : "Cave entrance",
+  tip: () => caveTip(c, e, "Cave entrance", e.roof ? "a hole in the roof: you drop in" : "you can walk in", true) })).filter(p => !p.e.blast));
+// entrances and passages closed by cracked rocks, open once they're blown up
+const caveBlocked = () => CAVES.flatMap((c, i) => [
+  ...c.entrances.map((e, k) => ({ e, id: `cave${i}.${k}`, x: e.x, y: e.y, z: e.z, label: "Blocked cave entrance", tip: () => caveTip(c, e, "Blocked cave entrance", "rocks in the way: blow them up with a Nobelisk", true) })).filter(p => p.e.blast),
+  ...(c.plugs || []).map((e, k) => ({ id: `cave${i}.p${k}`, x: e.x, y: e.y, z: e.z, label: "Blocked passage", tip: () => caveTip(c, e, "Blocked passage", "rocks inside the cave: blow them up with a Nobelisk to get past", false) }))]);
 function drawCaves(mv) {
   const { ctx } = mv;
   ctx.lineWidth = Math.max(0.8, 1.2 * Math.sqrt(mv.view.s / 0.3)); ctx.strokeStyle = CAVE_COLOR; ctx.fillStyle = "rgba(242,193,78,.12)"; ctx.lineJoin = "round";
@@ -712,6 +725,13 @@ function drawCaves(mv) {
 class MapView {
   static all = []; static pending = null; static last = null;
   // the legend is on or off for every map at once (Legend button, saved)
+  // the Directions button: over every player who's on, how to get to whatever the cursor is on (every map at once, saved)
+  static waysOn = (() => { try { return localStorage.getItem("ft.ways") !== "0"; } catch { return true; } })();
+  static toggleWays() {
+    MapView.waysOn = !MapView.waysOn;
+    try { localStorage.setItem("ft.ways", MapView.waysOn ? "1" : "0"); } catch {}
+    for (const m of MapView.all) { m.renderWays(); m.draw(); }
+  }
   static legendOn = (() => { try { return localStorage.getItem("ft.legend") !== "0"; } catch { return true; } })();
   static toggleLegend() {
     MapView.legendOn = !MapView.legendOn;
@@ -751,10 +771,11 @@ class MapView {
     for (const l of this.layers) { l.def = l.on ?? true; l.on = saved[l.key] ?? l.def; }   // def: this tab's starting state (the menu's Default button)
     this.dragging = false; this.mouseWorld = null;
     el.classList.add("mapview");
-    el.innerHTML = `<div class="mv-head"><div class="btns"></div><div class="btns right"><button class="b" data-act="fit">${esc(opts.fitLabel || "Fit")}</button><button class="b" data-act="world">Whole map</button><button class="b mv-pl" data-act="player" disabled></button><button class="b mv-lgb" data-act="legend" title="Show / hide the legend (all maps)">Legend</button></div></div>
+    el.innerHTML = `<div class="mv-head"><div class="btns"></div><div class="btns right"><button class="b" data-act="fit">${esc(opts.fitLabel || "Fit")}</button><button class="b" data-act="world">Whole map</button><button class="b mv-pl" data-act="player" disabled></button><button class="b mv-ways" data-act="ways">Directions</button><button class="b mv-lgb" data-act="legend" title="Show / hide the legend (all maps)">Legend</button></div></div>
       <div class="mv-box"><canvas></canvas><div class="mv-top"><div class="mv-note" hidden></div><div class="mv-lg" hidden></div></div></div>`;
     this.btns = el.querySelector(".mv-head .btns");
     this.plBtn = el.querySelector(".mv-pl");
+    this.waysBtn = el.querySelector(".mv-ways");
     this.lgBtn = el.querySelector(".mv-lgb"); this.lgEl = el.querySelector(".mv-lg");
     this.lgEl.addEventListener("mouseover", e => this.legendHover(e));
     this.lgEl.addEventListener("mouseleave", e => this.legendHover(e));
@@ -768,6 +789,7 @@ class MapView {
       if (b.dataset.act === "fit") this.fit();
       else if (b.dataset.act === "world") this.fitWorld(true);
       else if (b.dataset.act === "player") { this.nextPlayer(1); return; }
+      else if (b.dataset.act === "ways") { MapView.toggleWays(); return; }
       else if (b.dataset.act === "legend") { MapView.toggleLegend(); return; }
       else if (b.dataset.act === "layers") { this.menu.classList.contains("open") ? this.closeMenu() : this.openMenu(b); return; }
       else if (b.dataset.layer) this.setLayers({ [b.dataset.layer]: !this.isOn(b.dataset.layer) });
@@ -830,7 +852,8 @@ class MapView {
                     : seg ? netTooltip(Logistics.byId?.get(netId), seg)
                     : opts.extraTip ? opts.extraTip(e.clientX - r.left, e.clientY - r.top)   // things the tab draws itself (stations, moving vehicles)
                     : this.stationTip(e.clientX - r.left, e.clientY - r.top);
-      if (tip) showPopAt(tip, e.clientX, e.clientY); else hideCargoPop();
+      this.goal = p || (seg ? this.mouseWorld : tip ? (opts.goalAt ? opts.goalAt(e.clientX - r.left, e.clientY - r.top) : stationAt(e.clientX - r.left, e.clientY - r.top, this)?.s.location) || this.mouseWorld : null);
+      if (tip) { showPopAt(tip, e.clientX, e.clientY); if (this.goalNow()) this.popClear(e.clientX, e.clientY); } else hideCargoPop();
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;
       if (!sel && !p && !seg && !this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) {
@@ -841,11 +864,11 @@ class MapView {
     });
     this.canvas.addEventListener("mouseleave", () => {
       if (this.hoverNet) { this.hoverNet = null; opts.onNetHover && opts.onNetHover(null); }
-      this.mouseWorld = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); } hideCargoPop(); });
+      this.mouseWorld = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); } hideCargoPop(); });
     mapImg.addEventListener("load", () => this.draw());
     this.renderButtons();
     for (const src of SOURCES) src.attach(this);
-    this.setPoints("caveIn", caveEntrances());
+    this.setPoints("caveIn", caveEntrances()); this.setPoints("caveBlast", caveBlocked());
     if (opts.animate) {   // repaint while something moves (capped at ~30 fps), never while the map isn't on screen
       let last = 0, was = false;
       const loop = t => {
@@ -1019,7 +1042,18 @@ class MapView {
     }
     el.style.gridTemplateRows = `repeat(${Math.min(i, rows)}, auto)`;
   }
+  renderWays() {
+    const players = this.isOn("players");
+    this.waysBtn.classList.toggle("on", MapView.waysOn && players); this.waysBtn.disabled = !players;
+    this.waysBtn.title = players ? "Hover anything on the map: every logged-in player shows how far and which way it is from them (all maps)" : "Switch on Players in the Layers menu to use this";
+  }
+  // where the thing under the cursor is: { x, y, z? } in cm. A marker is looked up again, so it stays right while it moves.
+  goalNow() {
+    const g = this.goal; if (!g || !MapView.waysOn || !this.isOn("players")) return null;
+    return g.id != null ? this.find(g.id) || g : g;
+  }
   renderButtons() {
+    this.renderWays();
     this.renderLegend();
     if (this.opts.layerMenu) {
       const on = this.layers.filter(l => l.on).length;
@@ -1277,7 +1311,43 @@ class MapView {
       ctx.fillStyle = "rgba(13,16,19,.85)"; ctx.fillRect(x - 3, y - 9, w + 8, 18);
       ctx.fillStyle = p.offline ? "#aab1bd" : "#fff"; ctx.fillText(p.name, x + 1, y);
     }
+    // something is hovered: over every player who's on, how to get there from where they are
+    const goal = this.goalNow();
+    if (goal) for (const [p, s, l, rad] of top) if (l.key === "players" && !p.offline && p.id !== goal.id) this.drawWay(r, s, rad, wayTo(p, goal), placed);
     this.drawCoords(r);
+  }
+  // move the popup to the side of the cursor where it covers the least of the players' bubbles
+  popClear(cx, cy) {
+    const pop = $("cargoPop"), r = this.canvas.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const keep = (this.isOn("players") ? this.points.players || [] : []).filter(p => !p.offline && p.id !== this.goal.id).map(p => this.toScreen(p.ip))
+      .filter(s => s.x >= 0 && s.y >= 0 && s.x <= r.width && s.y <= r.height).map(s => ({ x0: r.left + s.x - 140, x1: r.left + s.x + 140, y0: r.top + s.y - 50, y1: r.top + s.y + 16 }));
+    if (!keep.length) return;
+    const fit = (v, size, max) => Math.max(8, Math.min(v, max - size - 8));
+    const spots = [[cx + 16, cy + 16], [cx - w - 16, cy + 16], [cx + 16, cy - h - 16], [cx - w - 16, cy - h - 16]].map(([x, y]) => [fit(x, w, innerWidth), fit(y, h, innerHeight)]);
+    const covers = ([x, y]) => keep.reduce((n, k) => n + Math.max(0, Math.min(x + w, k.x1) - Math.max(x, k.x0)) * Math.max(0, Math.min(y + h, k.y1) - Math.max(y, k.y0)), 0) +
+      (cx > x && cx < x + w && cy > y && cy < y + h ? 1e6 : 0);   // never under the cursor
+    const best = spots.reduce((a, b) => covers(b) < covers(a) ? b : a);
+    pop.style.left = best[0] + "px"; pop.style.top = best[1] + "px";
+  }
+  // a speech bubble over a player's marker: an arrow pointing the way, and the directions
+  drawWay(r, s, rad, way, placed) {
+    if (s.x < 0 || s.y < 0 || s.x > r.width || s.y > r.height) return;
+    const ctx = this.ctx, h = 24;
+    ctx.font = "600 13px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(way.text).width + (way.near ? 16 : 36), x = Math.max(4, Math.min(r.width - w - 4, s.x - w / 2));
+    const hits = y => placed.some(o => x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h);
+    let y = s.y - rad - 10 - h; while (y > 4 && hits(y)) y -= 5;
+    if (y < 4) { y = s.y + rad + 14; while (hits(y)) y += 5; }   // no room above
+    placed.push({ x, y, w, h });
+    const edge = y < s.y ? y + h : y, tip = y < s.y ? s.y - rad - 2 : s.y + rad + 2, cx = Math.max(x + 8, Math.min(x + w - 8, s.x));
+    ctx.fillStyle = "rgba(13,16,19,.95)"; ctx.strokeStyle = PLAYER_COLOR; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(cx, edge); ctx.lineTo(s.x, tip); ctx.stroke();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
+    if (!way.near) {
+      ctx.save(); ctx.translate(x + 15, y + h / 2); ctx.rotate(way.deg * Math.PI / 180); ctx.fillStyle = PLAYER_COLOR;
+      ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 2.5); ctx.lineTo(-6, 6); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = "#fff"; ctx.fillText(way.text, x + (way.near ? 8 : 28), y + h / 2 + .5);
   }
   // world X/Y under the cursor, bottom-right (in metres, like the game's map)
   drawCoords(r) {

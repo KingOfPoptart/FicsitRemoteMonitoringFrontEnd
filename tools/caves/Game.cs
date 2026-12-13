@@ -28,6 +28,7 @@ class Game
 {
     public readonly List<Piece> Pieces = [];
     public readonly List<Volume> Volumes = [];
+    public readonly List<Piece> Blastable = [];   // the cracked rocks a Nobelisk clears away; many of them plug a cave
     readonly Dictionary<string, (Vector3[] V, Vector3 Lo, Vector3 Hi, bool Closed)?> meshes = [];
 
     const string Levels = "FactoryGame/Content/FactoryGame/Map/GameLevel01/";
@@ -37,7 +38,7 @@ class Game
     // rock, cliff and cave meshes make cave walls; plants, crystals and light shafts don't
     static bool IsWall(string path) =>
         (path.Contains("/Environment/Rock/") || path.Contains("/Environment/Caves/Meshes/")) &&
-        !new[] { "Ivy", "Grass", "Lantern", "Kelp", "Coral", "Plant", "Light", "Pebble", "Rubble", "Destructible", "Stala", "Sprinkler", "GasPillar" }
+        !new[] { "Ivy", "Grass", "Lantern", "Kelp", "Coral", "Plant", "Light", "Pebble", "Rubble", "Stala", "Sprinkler", "GasPillar" }
             .Any(x => path[(path.LastIndexOf('/') + 1)..].Replace("GrassFields", "").Contains(x, StringComparison.OrdinalIgnoreCase));
 
     public Game(string dir)
@@ -56,7 +57,7 @@ class Game
                     case ULandscapeComponent l: if (Land(l) is { } lp) lock (gate) Pieces.Add(lp); break;
                     case UInstancedStaticMeshComponent: break;   // foliage and distant stand-ins
                     case UStaticMeshComponent m when e.Outer?.Object?.Value.Class?.Name.Text != "WorldPartitionHLOD":
-                        if (Mesh(m, gate) is { } mp) lock (gate) Pieces.Add(mp); break;
+                        if (Mesh(m, gate) is { } mp) lock (gate) (mp.Name.Contains("DestructibleRock") ? Blastable : Pieces).Add(mp); break;
                     default: if (Cave(e) is { } v) lock (gate) Volumes.Add(v); break;
                 }
         });
