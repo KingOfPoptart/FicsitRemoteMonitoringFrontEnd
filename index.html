@@ -165,6 +165,8 @@
   .cell-split { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .cell-split .fill { flex: none; margin: 0; }
   .cell-bar { display: block; text-align: left; }
+  .with-icon.recipe { white-space: normal; }
+  .with-icon.recipe .icon { flex: none; }
 
   .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 16px 0 8px; }
   .map-head h2 { margin: 0; font-size: 15px; }
@@ -371,7 +373,7 @@
     #tab-production .detail-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
     #tab-production .detail-lists { grid-template-columns: 1fr; }
     #tab-power .pgrid { grid-template-columns: minmax(0, 1fr); }
-    #tab-power .w-chart { flex: 1.1; } #tab-power .w-gens { flex: 1.4; }
+    #tab-power .w-chart { flex: 1.35; } #tab-power .w-gens { flex: 1.4; }
     #tab-power .w-row { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
     #tab-power .w-row > .card { margin: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 10px 12px; }
     #tab-power .w-row .break-cols { grid-template-columns: 1fr; }

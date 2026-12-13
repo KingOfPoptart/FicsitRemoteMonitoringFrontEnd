@@ -64,6 +64,7 @@ LAST_SAVE_S = 300
 OFFLINE_RETRY_S = 5   # while FRM is down: check this often whether it's back (pages get the last answer at once)
 KEEP_S = 24 * 3600
 POWER_EVERY_S, PROD_EVERY_S, SAVE_EVERY_S = 5, 15, 60
+HOST_GAP_S = 45   # recorder rows further apart than this: this server wasn't running (FRM timing out can delay one 15 s or more)
 
 
 # ---- FRM access with a short cache ------------------------------------------------------------
@@ -207,102 +208,6 @@ def frm_json(endpoint, max_age=None, live=False):
     if live and stale:
         raise OSError(f"{endpoint}: FRM not answering")
     return json.loads(body)
-
-
-def hoverpack_active(player):
-    """Some FRM builds report active equipment; otherwise infer use from the grid's unexplained draw."""
-    if not player.get("Online"):
-        return False
-    for key, value in player.items():
-        kl = str(key).lower()
-        if "hoverpack" in kl and ("active" in kl or "equipped" in kl or "inuse" in kl or "using" in kl):
-            return bool(value)
-    for key in ("Equipment", "EquipmentSlots", "HandEquipment"):
-        value = player.get(key)
-        items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            text = ((item.get("Name") or "") + " " + (item.get("ClassName") or "")).lower()
-            if "hoverpack" not in text:
-                continue
-            if any(bool(item.get(k)) for k in ("Active", "InUse", "IsActive", "Equipped", "IsEquipped", "Enabled")):
-                return True
-    return False
-
-
-def add_hoverpack_usage(usage):
-    """Add one 100 MW usage row per online player matching an explicit Hoverpack or grid draw."""
-    if not isinstance(usage, list):
-        return usage
-    existing_players = set()
-    for row in usage:
-        if not isinstance(row, dict) or "hoverpack" not in ((row.get("Name") or "") + " " + (row.get("ClassName") or "")).lower():
-            continue
-        player_id = row.get("PlayerID")
-        row_id = row.get("ID")
-        if player_id is None and isinstance(row_id, str) and row_id.startswith("Hoverpack_"):
-            player_id = row_id[len("Hoverpack_"):]
-        if player_id is not None:
-            existing_players.add(str(player_id))
-    try:
-        players = frm_json("getPlayer", 4)
-        grids = frm_json("getPower", 4)
-    except (OSError, ValueError, TypeError):
-        return usage
-    try:
-        poles = frm_json("getPowerPoles", 4)
-    except (OSError, ValueError, TypeError):
-        poles = []
-    if not isinstance(players, list) or not isinstance(grids, list):
-        return usage
-
-    poles = poles if isinstance(poles, list) else []
-    poles = [p for p in poles if isinstance(p, dict) and all(
-        isinstance((p.get("location") or {}).get(k), (int, float)) for k in ("x", "y", "z"))]
-    players_on_circuits = []
-    for player in players:
-        if (not isinstance(player, dict) or not player.get("Online")
-                or str(player.get("ID")) in existing_players):
-            continue
-        loc = player.get("location") or {}
-        if not all(isinstance(loc.get(k), (int, float)) for k in ("x", "y", "z")) or not poles:
-            continue
-        pole = min(poles, key=lambda p: sum(
-            (loc[k] - p["location"][k]) ** 2 for k in ("x", "y", "z")))
-        circuit = pole.get("CircuitID")
-        if isinstance(circuit, int):
-            players_on_circuits.append((player, loc, circuit))
-
-    deficits = {}
-    for grid in grids:
-        group = grid.get("CircuitGroupID")
-        accounted = sum((u.get("PowerInfo") or {}).get("PowerConsumed") or 0
-                        for u in usage if isinstance(u, dict)
-                        and (u.get("PowerInfo") or {}).get("CircuitGroupID") == group)
-        deficits[group] = max(0, (grid.get("PowerConsumed") or 0) - accounted)
-
-    result = list(usage)
-    for player, loc, circuit in players_on_circuits:
-        grid = next((g for g in grids if circuit in (g.get("AssociatedCircuits") or [])), None)
-        if grid is None:
-            continue
-        group = grid.get("CircuitGroupID")
-        deficit = deficits[group]
-        if not hoverpack_active(player) and deficit < 95:
-            continue
-        result.append({
-            "ID": f"Hoverpack_{player.get('ID')}",
-            "Name": "Hoverpack",
-            "ClassName": "BP_EquipmentDescriptorHoverPack_C",
-            "PlayerName": player.get("Name"),
-            "PlayerID": player.get("ID"),
-            "location": loc,
-            "PowerInfo": {"CircuitGroupID": group, "CircuitID": circuit, "FuseTriggered": False,
-                          "PowerConsumed": 100, "MaxPowerConsumed": 100},
-        })
-        deficits[group] = max(0, deficit - 100)
-    return result
 
 
 # ---- history ---------------------------------------------------------------------------------
@@ -546,39 +451,30 @@ class History:
         cut = now - mins * 60 - POWER_EVERY_S * 4
         with self.lock:
             raw = [s for s in self.power if s[0] >= cut]
-            rows, step = self.window(raw, mins)
-        coverage = {"all": [], "groups": {}}
-        def extend(spans, t, connected=True):
-            if connected and spans and t - spans[-1][1] <= POWER_EVERY_S * 3.5:
-                spans[-1][1] = t
-            else:
-                spans.append([t, t])
-        previous = {}
-        for t, row in raw:
-            if row:
-                extend(coverage["all"], t, bool(previous))
-            for k in row:
-                extend(coverage["groups"].setdefault(k, []), t, k in previous)
-            previous = row
-        for spans in [coverage["all"], *coverage["groups"].values()]:
-            for span in spans:
-                span[0] -= POWER_EVERY_S / 2
-                span[1] += POWER_EVERY_S / 2
-        if raw and raw[-1][1] and coverage["all"] and now - coverage["all"][-1][1] <= POWER_EVERY_S * 3.5:
-            coverage["all"][-1][1] = max(coverage["all"][-1][1], now + POWER_EVERY_S)
-        if raw and raw[-1][1]:
-            for k, spans in coverage["groups"].items():
-                if k in raw[-1][1] and spans and now - spans[-1][1] <= POWER_EVERY_S * 3.5:
-                    spans[-1][1] = max(spans[-1][1], now + POWER_EVERY_S)
+        samples = [s for s in raw if s[1]]   # an empty row = asked, but FRM had no valid answer
+        rows, step = self.window(samples, mins)
+
+        def spans(times, max_gap):
+            """[[from, to], ...]: times no more than max_gap apart are one span, half a sample wider at each end"""
+            out = []
+            for t in times:
+                if out and t - out[-1][1] <= max_gap:
+                    out[-1][1] = t
+                else:
+                    out.append([t, t])
+            if out and now - out[-1][1] <= max_gap:   # still going: up to the edge of the chart
+                out[-1][1] = now + POWER_EVERY_S
+            return [[a - POWER_EVERY_S / 2, b + POWER_EVERY_S / 2] for a, b in out]
+        gap = POWER_EVERY_S * 3.5   # a missed reading or two isn't a gap
+        coverage = {"all": spans([t for t, _ in samples], gap), "host": spans([t for t, _ in raw], HOST_GAP_S),
+                    "groups": {k: spans([t for t, row in samples if k in row], gap) for k in {k for _, row in samples for k in row}}}
         if step != 1:   # average each bucket; fuse = tripped at any point in it
             merged = []
             buckets = []
             for bucket in rows:
                 buckets.append([])
                 for sample in bucket:
-                    if (buckets[-1] and (sample[0] - buckets[-1][-1][0] > POWER_EVERY_S * 3.5
-                                         or sample[1].keys() != buckets[-1][-1][1].keys()
-                                         or not sample[1] or not buckets[-1][-1][1])):
+                    if buckets[-1] and (sample[0] - buckets[-1][-1][0] > gap or sample[1].keys() != buckets[-1][-1][1].keys()):
                         buckets.append([])
                     buckets[-1].append(sample)
             for b in buckets:
@@ -1363,12 +1259,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except (KeyError, ValueError):
             max_age = None
         status, body, stale = frm(endpoint, max_age)
-        if endpoint == "getPowerUsage" and status == 200:
-            try:
-                usage = add_hoverpack_usage(json.loads(body))
-                body = json.dumps(usage, separators=(",", ":")).encode()
-            except (ValueError, TypeError):
-                pass
         # X-Stale: FRM isn't answering and this is what it last said (unix time); X-Down-Since: when it stopped
         self.send_body(status, body, {"X-Stale": f"{stale:.0f}", "X-Down-Since": f"{_net['down_since'] or stale:.0f}"} if stale else None)
 

@@ -99,7 +99,8 @@ function coverageIndex(spans, t) {
 
 /**
  * Line chart over time. One instance per container; call .update(data) with new data.
- * data = { t: [unix s], interval: s, series: [{ key, name, color, values: [..], dash?, area? }], unit, yMax?, tMin?, tMax?, coverage? }
+ * data = { t: [unix s], interval: s, series: [{ key, name, color, values: [..], dash?, area? }], unit, yMax?, tMin?, tMax?, coverage?, host? }
+ * coverage = [[from, to], ...] there are samples for (the rest is hatched); host = the same for when the server was running
  * Gaps: null values, or a time jump > 3 intervals, break the line.
  */
 let chartPatternId = 0;
@@ -210,8 +211,7 @@ class LineChart {
       const head = document.createElement("div"); head.className = "lc-tip-head";
       head.textContent = new Date(time * 1000).toLocaleString();
       const note = document.createElement("div");
-      const recentPoll = d.t.some(t => Math.abs(t - time) <= 2.5);
-      note.textContent = recentPoll ? "The web host (server.py) was running, but it could not get valid power data from FRM." :
+      note.textContent = d.host && coverageIndex(d.host, time) >= 0 ? "The web host (server.py) was running, but it could not get valid power data from FRM." :
         "The web host (server.py) was not running during this interval.";
       this.tip.append(head, note); this.tip.style.display = "block";
       const tw = this.tip.offsetWidth;
@@ -396,6 +396,13 @@ class DataTable {
   }
   applyWidths() {
     const ws = this.cols.map(c => this.widths[c.key] || (c.fitContent && this.fitWidths?.[c.key]) || this.auto[c.key] || 100);
+    // a fitContent column that grew: the columns that share the width (and weren't resized) make room, down to their minW
+    const over = ws.reduce((a, b) => a + b, 0) - (this.el.clientWidth - 2);
+    if (over > 0) {
+      const room = this.cols.map((c, i) => c.fitContent || this.widths[c.key] || c.key === this.dragKey ? 0 : Math.max(0, ws[i] - (c.minW || (i ? 80 : 130))));
+      const sum = room.reduce((a, b) => a + b, 0);
+      if (sum > 0) room.forEach((r, i) => { ws[i] -= Math.min(r, Math.ceil(over * r / sum)); });
+    }
     const flexible = this.cols.map((c, i) => c.fitContent ? -1 : i).filter(i => i >= 0);
     const available = this.el.clientWidth - 2 - ws.reduce((sum, w, i) => sum + (flexible.includes(i) ? 0 : w), 0);
     const settled = settleWidths(flexible.map(i => ws[i]), available, flexible.findIndex(i => this.cols[i].key === this.dragKey));
@@ -432,13 +439,15 @@ class DataTable {
     }
     if (!this.measured && rows.length && this.el.clientWidth) this.measure();
     if (this.measured && this.el.clientWidth && this.cols.some(c => c.fitContent && !this.widths[c.key])) {
+      const { scrollTop, scrollLeft } = this.el;   // rows are shorter while nothing wraps, which would move the scroll position
       this.table.classList.remove("fixed"); this.table.style.width = "max-content"; this.colgroup.innerHTML = "";
       this.fitWidths = {};
       [...this.head.children].forEach((th, i) => {
         if (this.cols[i].fitContent) this.fitWidths[this.cols[i].key] = Math.ceil(th.getBoundingClientRect().width);
       });
-    }
-    if (this.measured) this.applyWidths();
+      this.applyWidths();
+      this.el.scrollTop = scrollTop; this.el.scrollLeft = scrollLeft;
+    } else if (this.measured) this.applyWidths();
     if (this.pickers) for (const p of this.pickers) p.refresh();
   }
 }
