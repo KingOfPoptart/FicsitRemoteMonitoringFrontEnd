@@ -689,15 +689,21 @@ const MAP_TABS = ["overview", "vehicles", "production", "power", "belts", "pipes
 
 // Caves (js/caves.js, worked out from the game's own map files by tools/caves): the ground each one covers, and a marker
 // at every way in. They never change, so there is nothing to poll.
-const CAVE_COLOR = "#f2c14e";
+const CAVE_COLOR = "#f2c14e", BLAST_COLOR = "#ff6b4a";
 const caveLayers = () => [
   { key: "caves", group: "Caves", label: "Caves", swatch: `background:color-mix(in srgb, ${CAVE_COLOR} 25%, transparent);border:1.5px solid ${CAVE_COLOR};width:9px;height:9px;box-sizing:border-box`, count: () => CAVES.length },
   { key: "caveIn", group: "Caves", label: "Cave entrances", color: CAVE_COLOR, size: 3.5, shape: "ring", fixed: true },
+  { key: "caveBlast", group: "Caves", label: "Blocked by rocks (blow them up)", color: BLAST_COLOR, size: 4, shape: "ring", fixed: true },
 ];
-const caveEntrances = () => CAVES.flatMap((c, i) => c.entrances.map((e, k) => ({ id: `cave${i}.${k}`, x: e.x, y: e.y, label: e.roof ? "Cave entrance (from above)" : "Cave entrance",
-  tip: () => Pop.head("Cave entrance", { sub: e.roof ? "a hole in the roof: you drop in" : "you can walk in" }) +
-    Pop.row("Opening", `${fmtNum(e.w)} × ${fmtNum(e.h)}${Pop.unit("m")}`) + Pop.where(e) + Pop.sec("The cave") + Pop.row("Entrances", fmtNum(c.entrances.length)) +
-    Pop.row("Area", `${fmtNum(c.area)}${Pop.unit("m²")}`) + Pop.row("Height", `${fmtNum(c.bottom)} to ${fmtNum(c.top)}${Pop.unit("m")}`) })));
+const caveTip = (c, at, title, sub, opening) => Pop.head(title, { sub }) + (opening ? Pop.row("Opening", `${fmtNum(at.w)} × ${fmtNum(at.h)}${Pop.unit("m")}`) : "") + Pop.where(at) + Pop.sec("The cave") +
+  Pop.row("Entrances", fmtNum(c.entrances.length) + (c.entrances.some(e => e.blast) ? ` (${fmtNum(c.entrances.filter(e => e.blast).length)} blocked)` : "")) +
+  Pop.row("Area", `${fmtNum(c.area)}${Pop.unit("m²")}`) + Pop.row("Height", `${fmtNum(c.bottom)} to ${fmtNum(c.top)}${Pop.unit("m")}`);
+const caveEntrances = () => CAVES.flatMap((c, i) => c.entrances.map((e, k) => ({ e, id: `cave${i}.${k}`, x: e.x, y: e.y, label: e.roof ? "Cave entrance (from above)" : "Cave entrance",
+  tip: () => caveTip(c, e, "Cave entrance", e.roof ? "a hole in the roof: you drop in" : "you can walk in", true) })).filter(p => !p.e.blast));
+// entrances and passages closed by cracked rocks, open once they're blown up
+const caveBlocked = () => CAVES.flatMap((c, i) => [
+  ...c.entrances.map((e, k) => ({ e, id: `cave${i}.${k}`, x: e.x, y: e.y, label: "Blocked cave entrance", tip: () => caveTip(c, e, "Blocked cave entrance", "rocks in the way: blow them up with a Nobelisk", true) })).filter(p => p.e.blast),
+  ...(c.plugs || []).map((e, k) => ({ id: `cave${i}.p${k}`, x: e.x, y: e.y, label: "Blocked passage", tip: () => caveTip(c, e, "Blocked passage", "rocks inside the cave: blow them up with a Nobelisk to get past", false) }))]);
 function drawCaves(mv) {
   const { ctx } = mv;
   ctx.lineWidth = Math.max(0.8, 1.2 * Math.sqrt(mv.view.s / 0.3)); ctx.strokeStyle = CAVE_COLOR; ctx.fillStyle = "rgba(242,193,78,.12)"; ctx.lineJoin = "round";
@@ -845,7 +851,7 @@ class MapView {
     mapImg.addEventListener("load", () => this.draw());
     this.renderButtons();
     for (const src of SOURCES) src.attach(this);
-    this.setPoints("caveIn", caveEntrances());
+    this.setPoints("caveIn", caveEntrances()); this.setPoints("caveBlast", caveBlocked());
     if (opts.animate) {   // repaint while something moves (capped at ~30 fps), never while the map isn't on screen
       let last = 0, was = false;
       const loop = t => {
