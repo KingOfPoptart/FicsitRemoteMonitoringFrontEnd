@@ -117,7 +117,7 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - **Generators & switches** in one table, with a filter under every column: each generator's status (including paused or full nuclear waste), output, fuel and water; each power switch's state, priority group (Undefined turns off first, then 8 … 1), what it's fed from and what it controls. Nuclear generator popups show their waste inventory. Paused generators also appear in muted colors on maps. Hover a switch to see its two sides on the map (supply blue, controlled orange).
 - Geothermal output follows its fluctuating current capacity. Generator-type history records the corrected value after the monitor restarts; older samples are unchanged.
 - **Grid layout**: each grid's sections, following the switches out from the generators.
-- Generation by generator type and consumption by building type, beside the grid layout.
+- Generation by generator type and consumption by building type, beside the grid layout. Hoverpacks connected to the grid are listed with the players wearing them, if FRM reports equipped items (`Equipment` on `getPlayer`); without it they are left out.
 - A map of the power network: lines (red when their grid has no power or its fuse tripped, on every map), poles, wall outlets, towers, switches and power storage, with the selected grid bright and the rest faded.
 
 ### Belts

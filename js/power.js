@@ -152,12 +152,17 @@ const Power = (() => {
       loaded = true; setConn(true); render();
     } catch (e) { setConn(false, e.message); }
   }
+  // Hoverpacks use grid power but aren't buildings, so getPowerUsage leaves them out. Newer FRM lists what each player
+  // has equipped (getPlayer Equipment), with the circuit and draw of a Hoverpack; older FRM doesn't, and then there are no rows.
+  const hoverpackUsage = players => (Array.isArray(players) ? players : []).filter(p => p.Online && Array.isArray(p.Equipment)).flatMap(p =>
+    p.Equipment.filter(e => /HoverPack/i.test(e?.ClassName || "") && e.PowerInfo?.CircuitID >= 0)
+      .map(e => ({ ID: `Hoverpack_${p.ID}`, Name: "Hoverpack", ClassName: e.ClassName, PlayerName: p.Name, location: p.location, PowerInfo: e.PowerInfo })));
   async function pollDetail() {
-    const [g, u, p] = await Promise.allSettled([getJSON("getGenerators"), getJSON("getPowerUsage"), Production.snapshot(20)]);
+    const [g, u, p, pl] = await Promise.allSettled([getJSON("getGenerators"), getJSON("getPowerUsage"), Production.snapshot(20), getJSON("getPlayer")]);
     if (p.status === "fulfilled") { fuelScale = p.value.items.fuelScale || new Map(); machines = p.value.machines; }
     else machines = null;
     if (g.status === "fulfilled") { fuelOf = Production.fuelPicker(g.value); gens = g.value.map(fromGen); }
-    if (u.status === "fulfilled") usage = u.value;
+    if (u.status === "fulfilled") usage = u.value.concat(hoverpackUsage(pl.value));
     sortGroups(); render(); refreshGridTip();
   }
   async function pollSinkValues() {
@@ -271,7 +276,7 @@ const Power = (() => {
       (g && pi.MaxPowerConsumed > 0 && pi.PowerConsumed === 0 && !g.PowerProduction && !g.PowerCapacity));
   };
   const usePop = u => { const pi = u.PowerInfo || {}, off = noPower(pi), on = pi.PowerConsumed > 0.11;
-    return Pop.head(u.Name, { id: shortId(u.ID), sub: "uses power", status: off ? "No power" : on ? "Drawing power" : "Idle",
+    return Pop.head(u.Name, { id: shortId(u.ID), sub: u.PlayerName ? `worn by ${esc(u.PlayerName)}` : "uses power", status: off ? "No power" : on ? "Drawing power" : "Idle",
                               color: off ? "var(--bad)" : on ? POWER_COLOR : "var(--muted)" }) + (Pop.powerWhy(pi) || (off ? Pop.why("bad", "No power: nothing is reaching it from its grid") : "")) +
       Pop.sec("Power") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.grid(pi.CircuitID) + Pop.where(u.location); };
 
@@ -427,21 +432,21 @@ const Power = (() => {
       title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity`,
     })), { color: "var(--s1)", capColor: "var(--track)" });
 
-    // consumption by building type (top 10, rest folded into Other)
+    // consumption by building type (top 10 and Hoverpacks, rest folded into Other)
     const byB = new Map();
     for (const u of usage) {
       if (!onGrid(u.PowerInfo, g) || !(u.PowerInfo.MaxPowerConsumed > 0)) continue;
-      const b = byB.get(u.Name) || { name: u.Name, n: 0, cur: 0, max: 0 };
-      b.n++; b.cur += u.PowerInfo.PowerConsumed || 0; b.max += u.PowerInfo.MaxPowerConsumed || 0; byB.set(u.Name, b);
+      const b = byB.get(u.Name) || { name: u.Name, n: 0, cur: 0, max: 0, players: [] };
+      b.n++; b.cur += u.PowerInfo.PowerConsumed || 0; b.max += u.PowerInfo.MaxPowerConsumed || 0; if (u.PlayerName) b.players.push(u.PlayerName); byB.set(u.Name, b);
     }
     let rows = [...byB.values()].sort((a, b) => b.cur - a.cur || b.max - a.max);
     if (rows.length > 11) {
-      const rest = rows.slice(10);
-      rows = rows.slice(0, 10).concat({ name: `Other (${rest.length} types)`, other: true, n: rest.reduce((a, r) => a + r.n, 0),
+      const rest = rows.slice(10).filter(r => !r.players.length), worn = rows.slice(10).filter(r => r.players.length);   // Hoverpacks always get their own row
+      rows = rows.slice(0, 10).concat(worn, { name: `Other (${rest.length} types)`, other: true, n: rest.reduce((a, r) => a + r.n, 0),
         cur: rest.reduce((a, r) => a + r.cur, 0), max: rest.reduce((a, r) => a + r.max, 0) });
     }
     hbars($("wUse"), rows.map(b => ({
-      label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.n} building${b.n === 1 ? "" : "s"}</span></span></span>`,
+      label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.players?.length ? b.players.map(esc).join(", ") : `${b.n} building${b.n === 1 ? "" : "s"}`}</span></span></span>`,
       value: b.cur, cap: b.max, text: `<b>${fmtNum(b.cur, b.cur < 10 ? 1 : 0)}</b> <span class="muted">/ ${fmtNum(b.max, b.max < 10 ? 1 : 0)} MW</span>`,
       title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once`,
     })), { color: "var(--s2)", capColor: "var(--track)" });
