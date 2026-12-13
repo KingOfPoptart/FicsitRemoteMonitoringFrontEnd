@@ -843,7 +843,7 @@ class MapView {
                     : seg ? netTooltip(Logistics.byId?.get(netId), seg)
                     : opts.extraTip ? opts.extraTip(e.clientX - r.left, e.clientY - r.top)   // things the tab draws itself (stations, moving vehicles)
                     : this.stationTip(e.clientX - r.left, e.clientY - r.top);
-      if (tip) showPopAt(tip, e.clientX, e.clientY); else hideCargoPop();
+      if (tip) { showPopAt(tip, e.clientX, e.clientY); if (p?.goal) this.popClear(e.clientX, e.clientY); } else hideCargoPop();
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;
       if (!sel && !p && !seg && !this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) {
@@ -1294,6 +1294,19 @@ class MapView {
     const goal = this.hoverId && this.find(this.hoverId)?.goal;
     if (goal) for (const [p, s, l, rad] of top) if (l.key === "players" && !p.offline) this.drawWay(r, s, rad, wayTo(p, goal), placed);
     this.drawCoords(r);
+  }
+  // move the popup to the side of the cursor where it covers the least of the players' bubbles
+  popClear(cx, cy) {
+    const pop = $("cargoPop"), r = this.canvas.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const keep = (this.isOn("players") ? this.points.players || [] : []).filter(p => !p.offline).map(p => this.toScreen(p.ip))
+      .filter(s => s.x >= 0 && s.y >= 0 && s.x <= r.width && s.y <= r.height).map(s => ({ x0: r.left + s.x - 140, x1: r.left + s.x + 140, y0: r.top + s.y - 50, y1: r.top + s.y + 16 }));
+    if (!keep.length) return;
+    const fit = (v, size, max) => Math.max(8, Math.min(v, max - size - 8));
+    const spots = [[cx + 16, cy + 16], [cx - w - 16, cy + 16], [cx + 16, cy - h - 16], [cx - w - 16, cy - h - 16]].map(([x, y]) => [fit(x, w, innerWidth), fit(y, h, innerHeight)]);
+    const covers = ([x, y]) => keep.reduce((n, k) => n + Math.max(0, Math.min(x + w, k.x1) - Math.max(x, k.x0)) * Math.max(0, Math.min(y + h, k.y1) - Math.max(y, k.y0)), 0) +
+      (cx > x && cx < x + w && cy > y && cy < y + h ? 1e6 : 0);   // never under the cursor
+    const best = spots.reduce((a, b) => covers(b) < covers(a) ? b : a);
+    pop.style.left = best[0] + "px"; pop.style.top = best[1] + "px";
   }
   // a speech bubble over a player's marker: an arrow pointing the way, and the directions
   drawWay(r, s, rad, way, placed) {
