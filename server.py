@@ -64,6 +64,7 @@ LAST_SAVE_S = 300
 OFFLINE_RETRY_S = 5   # while FRM is down: check this often whether it's back (pages get the last answer at once)
 KEEP_S = 24 * 3600
 POWER_EVERY_S, PROD_EVERY_S, SAVE_EVERY_S = 5, 15, 60
+HOST_GAP_S = 45   # recorder rows further apart than this: this server wasn't running (FRM timing out can delay one 15 s or more)
 
 
 # ---- FRM access with a short cache ------------------------------------------------------------
@@ -357,12 +358,15 @@ class History:
     def add_power(self, groups):
         r = lambda v: round(v or 0, 2)
         with self.lock:
-            last = self.power[-1][1] if self.power else {}
+            last = next((row for _, row in reversed(self.power) if row), {})
         # a grid that was producing a moment ago and now reads all zeros (no fuse) is a glitch - FRM sometimes
         # returns an empty reading while the server is busy; a real outage shows as a tripped fuse instead
         groups = [g for g in groups if not (str(g["CircuitGroupID"]) in last and last[str(g["CircuitGroupID"])][2] > 0
                   and not g.get("FuseTriggered") and not any(g.get(k) for k in ("PowerProduction", "PowerConsumed", "PowerCapacity")))]
         if not groups:
+            with self.lock:
+                self.power.append([round(time.time()), {}])
+                self.trim()
             return
         row = {str(g["CircuitGroupID"]): [r(g["PowerProduction"]), r(g["PowerConsumed"]), r(g["PowerCapacity"]),
                                           r(g["PowerMaxConsumed"]), r(g["BatteryPercent"]), r(g["BatteryInput"]),
@@ -443,11 +447,37 @@ class History:
         return [rows[int(i * step):int((i + 1) * step)] for i in range(max_points)], step
 
     def power_json(self, mins):
+        now = time.time()
+        cut = now - mins * 60 - POWER_EVERY_S * 4
         with self.lock:
-            rows, step = self.window(self.power, mins)
+            raw = [s for s in self.power if s[0] >= cut]
+        samples = [s for s in raw if s[1]]   # an empty row = asked, but FRM had no valid answer
+        rows, step = self.window(samples, mins)
+
+        def spans(times, max_gap):
+            """[[from, to], ...]: times no more than max_gap apart are one span, half a sample wider at each end"""
+            out = []
+            for t in times:
+                if out and t - out[-1][1] <= max_gap:
+                    out[-1][1] = t
+                else:
+                    out.append([t, t])
+            if out and now - out[-1][1] <= max_gap:   # still going: up to the edge of the chart
+                out[-1][1] = now + POWER_EVERY_S
+            return [[a - POWER_EVERY_S / 2, b + POWER_EVERY_S / 2] for a, b in out]
+        gap = POWER_EVERY_S * 3.5   # a missed reading or two isn't a gap
+        coverage = {"all": spans([t for t, _ in samples], gap), "host": spans([t for t, _ in raw], HOST_GAP_S),
+                    "groups": {k: spans([t for t, row in samples if k in row], gap) for k in {k for _, row in samples for k in row}}}
         if step != 1:   # average each bucket; fuse = tripped at any point in it
             merged = []
-            for b in rows:
+            buckets = []
+            for bucket in rows:
+                buckets.append([])
+                for sample in bucket:
+                    if buckets[-1] and (sample[0] - buckets[-1][-1][0] > gap or sample[1].keys() != buckets[-1][-1][1].keys()):
+                        buckets.append([])
+                    buckets[-1].append(sample)
+            for b in buckets:
                 keys = set().union(*(s[1].keys() for s in b))
                 row = {}
                 for k in keys:
@@ -464,7 +494,8 @@ class History:
                                           ("prod", "cons", "cap", "max", "batt", "battIn", "battOut", "fuse", "battCap")})
                 for f, x in zip(g, v):
                     g[f][i] = x
-        return {"session": self.session, "interval": POWER_EVERY_S * step, "t": [r[0] for r in rows], "groups": groups}
+        return {"session": self.session, "interval": POWER_EVERY_S * step, "t": [r[0] for r in rows], "groups": groups,
+                "coverage": coverage}
 
     def prod_json(self, mins):
         with self.lock:
@@ -1109,9 +1140,13 @@ def recorder():
     while True:
         t0 = time.monotonic()
         try:
-            if "getSessionInfo" not in BLOCKED:
-                HIST.check_session(frm_json("getSessionInfo", 30, live=True).get("SessionName"))
-            HIST.add_power(frm_json("getPower", live=True))
+            try:
+                if "getSessionInfo" not in BLOCKED:
+                    HIST.check_session(frm_json("getSessionInfo", 30, live=True).get("SessionName"))
+                HIST.add_power(frm_json("getPower", live=True))
+            except Exception:
+                HIST.add_power([])
+                raise
             if t0 - last_prod >= PROD_EVERY_S:
                 last_prod = t0
                 fac, ext, gens = frm_json("getFactory", live=True), frm_json("getExtractor", live=True), frm_json("getGenerators", live=True)
