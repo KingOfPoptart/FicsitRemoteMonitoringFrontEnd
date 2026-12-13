@@ -148,10 +148,10 @@ const SinkTab = (() => {
 
   function placeSinks() {
     if (!map || !data) return;
-    map.setPoints("sinks", rows.map(r => ({ id: r.id, x: r.x, y: r.y, color: r.on ? SINK_COLOR : "var(--bad)", st: r.on ? "on" : "off", tip: () => sinkTip(r) })));
+    map.setPoints("sinks", rows.map(r => ({ id: r.id, x: r.x, y: r.y, z: r.z, color: r.on ? SINK_COLOR : "var(--bad)", st: r.on ? "on" : "off", tip: () => sinkTip(r) })));
     const seen = new Map();
     for (const r of rows) for (const f of r.feeds) {
-      const p = seen.get(f.src) || { id: f.src, x: f.x, y: f.y, items: new Map(), sinks: new Set() };
+      const p = seen.get(f.src) || { id: f.src, x: f.x, y: f.y, z: Production.machine?.(f.src)?.loc?.z, items: new Map(), sinks: new Set() };
       p.items.set(f.item, f); p.sinks.add(r.id); seen.set(f.src, p);
     }
     map.setPoints("feeds", [...seen.values()].map(p => ({ ...p, label: [...p.items.values()].map(f => `${f.building} · ${f.recipe}`)[0],

@@ -919,7 +919,7 @@ PASS_THROUGH = ("Splitter", "Merger", "Passthrough", "Hole")
 def sink_feeds():
     sinks = frm_json("getResourceSinkBuilding", 30)
     belts = frm_json("getBelts", 30) + frm_json("getLifts", 30)
-    base = lambda s: {"id": s["ID"], "x": round(s["location"]["x"]), "y": round(s["location"]["y"]),
+    base = lambda s: {"id": s["ID"], "x": round(s["location"]["x"]), "y": round(s["location"]["y"]), "z": round(s["location"]["z"]),
                       "on": bool((s.get("PowerInfo") or {}).get("PowerConsumed"))}
     if belts and "ConnectedTo0" not in belts[0]:   # older FRM: no way to tell what a belt is plugged into
         return {"sinks": [{**base(s), "inputs": 0, "feeds": [], "other": [], "loose": 0} for s in sinks], "traced": False}

@@ -235,7 +235,7 @@ const Progression = (() => {
 
   function renderMap() {
     if (!map) return;
-    const pt = (a, extra) => ({ id: a.ID, x: a.location.x, y: a.location.y, ...extra });
+    const pt = (a, extra) => ({ id: a.ID, x: a.location.x, y: a.location.y, z: a.location.z, ...extra });
     const col = name => COLLECTIBLES.find(c => c.name === name)?.color;
     map.setPoints("sloop", (data.getArtifacts || []).filter(a => a.Name === "Somersloop").map(a => pt(a, { label: "Somersloop", tip: () => collectTip(a) })));
     map.setPoints("sphere", (data.getArtifacts || []).filter(a => a.Name === "Mercer Sphere").map(a => pt(a, { label: "Mercer Sphere", tip: () => collectTip(a) })));
