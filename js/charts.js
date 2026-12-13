@@ -396,6 +396,13 @@ class DataTable {
   }
   applyWidths() {
     const ws = this.cols.map(c => this.widths[c.key] || (c.fitContent && this.fitWidths?.[c.key]) || this.auto[c.key] || 100);
+    // a fitContent column that grew: the columns that share the width (and weren't resized) make room, down to their minW
+    const over = ws.reduce((a, b) => a + b, 0) - (this.el.clientWidth - 2);
+    if (over > 0) {
+      const room = this.cols.map((c, i) => c.fitContent || this.widths[c.key] || c.key === this.dragKey ? 0 : Math.max(0, ws[i] - (c.minW || (i ? 80 : 130))));
+      const sum = room.reduce((a, b) => a + b, 0);
+      if (sum > 0) room.forEach((r, i) => { ws[i] -= Math.min(r, Math.ceil(over * r / sum)); });
+    }
     const flexible = this.cols.map((c, i) => c.fitContent ? -1 : i).filter(i => i >= 0);
     const available = this.el.clientWidth - 2 - ws.reduce((sum, w, i) => sum + (flexible.includes(i) ? 0 : w), 0);
     const settled = settleWidths(flexible.map(i => ws[i]), available, flexible.findIndex(i => this.cols[i].key === this.dragKey));
@@ -432,13 +439,15 @@ class DataTable {
     }
     if (!this.measured && rows.length && this.el.clientWidth) this.measure();
     if (this.measured && this.el.clientWidth && this.cols.some(c => c.fitContent && !this.widths[c.key])) {
+      const { scrollTop, scrollLeft } = this.el;   // rows are shorter while nothing wraps, which would move the scroll position
       this.table.classList.remove("fixed"); this.table.style.width = "max-content"; this.colgroup.innerHTML = "";
       this.fitWidths = {};
       [...this.head.children].forEach((th, i) => {
         if (this.cols[i].fitContent) this.fitWidths[this.cols[i].key] = Math.ceil(th.getBoundingClientRect().width);
       });
-    }
-    if (this.measured) this.applyWidths();
+      this.applyWidths();
+      this.el.scrollTop = scrollTop; this.el.scrollLeft = scrollLeft;
+    } else if (this.measured) this.applyWidths();
     if (this.pickers) for (const p of this.pickers) p.refresh();
   }
 }
