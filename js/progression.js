@@ -303,7 +303,9 @@ const Progression = (() => {
       </div></div>
       <section class="card map-panel g-map"><div id="pgMap"></div></section>`;
     map = new MapView($("pgMap"), {
-      storeKey: "pg.map", layerMenu: true, layers: [
+      storeKey: "pg.map", layerMenu: true,
+      world: { on: l => l.key === "scimCaves" },   // SCIM Caves on by default here; Poptart caves stay off
+      layers: [
         { key: "sloop", group: "Collectibles", label: "Somersloops", color: "#e66767", size: 4.5, shape: "diamond" },
         { key: "sphere", group: "Collectibles", label: "Mercer Spheres", color: "#9085e9", size: 4, shape: "diamond" },
         { key: "slug", group: "Collectibles", label: "Power slugs", color: "#3987e5", size: 3, on: false },

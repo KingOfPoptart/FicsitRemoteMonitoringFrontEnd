@@ -888,13 +888,15 @@ const STATION_LAYER = { truck: "truckStations", train: "trainStations", drone: "
 
 const MAP_TABS = ["overview", "vehicles", "production", "power", "belts", "pipes", "sink", "progression"];
 
-// Caves (js/caves.js, worked out from the game's own map files by tools/caves): the ground each one covers, and a marker
-// at every way in. They never change, so there is nothing to poll.
-const CAVE_COLOR = "#f2c14e", BLAST_COLOR = "#ff6b4a";
+// Caves (js/caves.js, from the game's map files via tools/caves): footprints, entrance rings, and Nobelisk-blocked markers.
+// SCIM Caves (js/scim-caves.js): separate Satisfactory Calculator Interactive Map outlines — toggle independently.
+// Neither set is polled; they never change at runtime.
+const CAVE_COLOR = "#f2c14e", BLAST_COLOR = "#ff6b4a", SCIM_CAVE_COLOR = "#ffd54a";
 const caveLayers = () => [
   { key: "caves", group: "Caves", label: "Caves", swatch: `background:color-mix(in srgb, ${CAVE_COLOR} 25%, transparent);border:1.5px solid ${CAVE_COLOR};width:9px;height:9px;box-sizing:border-box`, count: () => CAVES.length },
   { key: "caveIn", group: "Caves", label: "Cave entrances", color: CAVE_COLOR, size: 3.5, shape: "ring", fixed: true },
   { key: "caveBlast", group: "Caves", label: "Blocked by rocks (blow them up)", color: BLAST_COLOR, size: 4, shape: "ring", fixed: true },
+  { key: "scimCaves", group: "Caves", label: "SCIM Caves", swatch: `background:color-mix(in srgb, ${SCIM_CAVE_COLOR} 25%, transparent);border:1.5px solid ${SCIM_CAVE_COLOR};width:9px;height:9px;box-sizing:border-box`, count: () => SCIM_CAVES.length },
 ];
 // how to get from one spot to another (cm): straight-line distance over the ground, compass direction, how far up or down
 function wayTo(from, to) {
@@ -922,6 +924,27 @@ function drawCaves(mv) {
     ctx.fill("evenodd"); ctx.stroke();   // later loops are pillars inside the first
   }
 }
+function drawScimCaves(mv) {
+  const { ctx } = mv, width = Math.max(0.8, 1.2 * Math.sqrt(mv.view.s / 0.3));
+  ctx.lineWidth = width; ctx.strokeStyle = SCIM_CAVE_COLOR; ctx.fillStyle = "rgba(255,213,74,.12)"; ctx.lineJoin = "round";
+  for (const cave of SCIM_CAVES) {
+    const points = cave.ip || (cave.ip = cave.points.map(([x, y]) => worldToImg(x, y)));
+    if (points.length < 3) continue;
+    ctx.beginPath();
+    points.forEach((p, i) => { const s = mv.toScreen(p); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    for (const entrance of cave.entrances) {
+      if (entrance.length < 2) continue;
+      ctx.beginPath();
+      entrance.forEach(([x, y], i) => {
+        const s = mv.toScreen(worldToImg(x, y));
+        i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y);
+      });
+      ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+}
+
 
 class MapView {
   static all = []; static pending = null; static last = null;
@@ -1843,6 +1866,7 @@ class MapView {
     ctx.fillStyle = `rgba(10,12,16,${this.opts.dim ?? 0.45})`; ctx.fillRect(0, 0, r.width, r.height);
     const under = () => {   // lines and the tab's own drawing, under the markers
       if (this.isOn("caves")) { ctx.save(); drawCaves(this); ctx.restore(); }
+      if (this.isOn("scimCaves")) { ctx.save(); drawScimCaves(this); ctx.restore(); }
       if (this.opts.powerNet) { ctx.save(); drawPowerLines(this, this.opts.powerNet, this.opts.powerHighlight?.(), [...this.hoverPower || [], ...this.pickGrid != null ? [this.pickGrid] : []]); ctx.restore(); }
       if (this.opts.logistics) { ctx.save(); drawLogistics(this, this.opts.logistics, this.opts.highlight?.(), [this.hoverNet, ...this.hoverLogi || [], ...this.opts.lit?.() ?? []]); ctx.restore(); }   // under everything else
       if (this.opts.hypertubes) { ctx.save(); drawHypertubes(this, this.opts.hypertubes, null, this.hoverTube); ctx.restore(); }
