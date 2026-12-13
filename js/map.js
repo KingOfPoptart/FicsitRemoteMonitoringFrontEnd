@@ -688,7 +688,7 @@ const LEGEND_SETS = {
 
 const STATION_LAYER = { truck: "truckStations", train: "trainStations", drone: "dronePorts" };
 
-const MAP_TABS = ["overview", "production", "power", "belts", "pipes", "vehicles", "sink", "progression"];
+const MAP_TABS = ["overview", "vehicles", "production", "power", "belts", "pipes", "sink", "progression"];
 
 // Caves (js/caves.js, worked out from the game's own map files by tools/caves): the ground each one covers, and a marker
 // at every way in. They never change, so there is nothing to poll.
@@ -855,7 +855,7 @@ class MapView {
                     : seg ? netTooltip(Logistics.byId?.get(netId), seg)
                     : opts.extraTip ? opts.extraTip(e.clientX - r.left, e.clientY - r.top)   // things the tab draws itself (stations, moving vehicles)
                     : this.stationTip(e.clientX - r.left, e.clientY - r.top);
-      this.goal = p || (seg ? this.mouseWorld : tip ? (opts.goalAt ? opts.goalAt(e.clientX - r.left, e.clientY - r.top) : stationAt(e.clientX - r.left, e.clientY - r.top, this)?.s.location) || this.mouseWorld : null);
+      this.goal = p || (seg ? this.mouseWorld : tip ? (opts.goalAt ? opts.goalAt(e.clientX - r.left, e.clientY - r.top) : Vehicles.stationAt(e.clientX - r.left, e.clientY - r.top, this)?.s.location) || this.mouseWorld : null);
       if (tip) { showPopAt(tip, e.clientX, e.clientY); if (this.goalNow()) this.popClear(e.clientX, e.clientY); } else hideCargoPop();
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;

@@ -204,7 +204,7 @@ const Vehicles = (() => {
     if (name && !/^(Factory Cart™?|Golden Factory Cart™?|Tractor|Truck|Fluid Truck|Explorer|Cyber Wagon|Train|Drone)$/.test(name)) return name;
     if (v.type === "Drone" && v.home && v.home !== "None") return `Drone from ${v.home}`;
     const stop = (v.nextStop || "").trim();
-    if (stop && !["None", "No Destination", "PathName"].includes(stop))
+    if (stop && !["None", "No Destination", "No Station", "PathName"].includes(stop))
       return `${v.type} going to ${stop}`;
     return `${v.type} ${shortId(v.id)}`;
   }
@@ -239,8 +239,9 @@ const Vehicles = (() => {
 
   const COLS = [
     { key: "id", label: "Vehicle", val: vehicleName,
-      cell: v => [esc(vehicleName(v)),
-                  v.consist ? `<span class="sub muted">${esc(v.consist)}</span>` : ""].filter(Boolean).join("<br>"),
+      // name (two lines at most, hover for the rest), then the ID the maps show and a train's makeup
+      cell: v => { const name = vehicleName(v), id = shortId(v.id), sub = [name.endsWith(id) ? "" : id, v.consist].filter(Boolean).join(" · ");
+        return `<span class="vname">${esc(name)}</span>${sub ? `<span class="sub muted">${esc(sub)}</span>` : ""}`; },
       cls: "vid",
       filter: { kind: "text", placeholder: "#id or name", test: (v, q) => textMatch(vehicleName(v) + " " + shortId(v.id), q) } },
     { key: "type", label: "Type", val: v => v.type,
@@ -359,8 +360,8 @@ const Vehicles = (() => {
   // so the table fits the panel; finally lock to fixed layout
   // how far each column may shrink when fitting the panel (text columns wrap, so they give up most)
   // (sized so content never clips: "Factory Cart" + image, "100%" + bar, "1 loco+2 cars")
-  const MIN_COL_W = { route: 78, next: 84, near: 80, cargo: 70, id: 90, type: 130, status: 90,
-                      speed: 115, fuel: 130, fill: 92, auto: 56 };
+  const MIN_COL_W = { route: 74, next: 74, near: 74, cargo: 70, id: 110, type: 104, status: 88,
+                      speed: 62, fuel: 108, fill: 88, auto: 50 };
   function layoutColumns() {
     if (!layoutPending || !vehicles.length) return;
     layoutPending = false;
@@ -599,16 +600,16 @@ const Vehicles = (() => {
         const v = vehicles.find(x => x.id === tr.dataset.id);
         if (!v) return hideCargoPop();
         const { name, note } = fuelDetails(v);
-        cargoPop.innerHTML = `<div class="head">${esc(name || "Fuel")}</div><div class="row"><span>${esc(note)}</span></div>`;
+        setCargoPopHtml(`<div class="head">${esc(name || "Fuel")}</div><div class="row"><span>${esc(note)}</span></div>`);
       } else if (td.classList.contains("cargo")) {
         const v = !tr.classList.contains("cargo-open") && vehicles.find(x => x.id === tr.dataset.id);
         if (!v || !v.items.length) return hideCargoPop();
-        cargoPop.innerHTML = `<div class="head">${esc(v.type)} ${esc(shortId(v.id))}${v.consist ? ` (${esc(v.consist)})` : ""} · ${(v.fill * 100).toFixed(0)}% full</div>` +
-          v.items.map(i => `<div class="row"><span>${esc(i.name)}</span><b>${i.unit ? Math.round(i.amount).toLocaleString() + " " + i.unit : "×" + i.amount.toLocaleString()}</b></div>`).join("");
+        setCargoPopHtml(`<div class="head">${esc(v.type)} ${esc(shortId(v.id))}${v.consist ? ` (${esc(v.consist)})` : ""} · ${(v.fill * 100).toFixed(0)}% full</div>` +
+          v.items.map(i => `<div class="row"><span>${esc(i.name)}</span><b>${i.unit ? Math.round(i.amount).toLocaleString() + " " + i.unit : "×" + i.amount.toLocaleString()}</b></div>`).join(""));
       } else {
-        const cell = td.querySelector(".cell");
+        const cell = td.querySelector(".vname") || td.querySelector(".cell");
         if (!cell || (cell.scrollHeight <= cell.clientHeight + 1 && cell.scrollWidth <= cell.clientWidth + 1)) return hideCargoPop();
-        cargoPop.innerHTML = `<div class="row"><span>${esc(cell.textContent.trim())}</span></div>`;
+        setCargoPopHtml(`<div class="row"><span>${esc(cell.innerText.trim())}</span></div>`);
       }
       cargoPop.style.display = "block";
       const r = cargoPop.getBoundingClientRect();
@@ -829,7 +830,11 @@ const Vehicles = (() => {
     // popup: the vehicle or station under the cursor, whichever is nearer
     vmap.opts.extraTip = (mx, my) => {
       const v = vehicleAt(mx, my), st = stationAt(mx, my);
-      return v && (!st || v.d < 7 || v.d <= st.d) ? vehiclePop(v.v) : st ? stationPopHtml(st) : null;
+      return v && (!st || v.d < 7 || v.d <= st.d) ? vehiclePop(v.v) : st ? stationPopHtml(st) : null;   // right on a vehicle: the vehicle
+    };
+    vmap.opts.goalAt = (mx, my) => {   // what extraTip is about, for the players' directions
+      const v = vehicleAt(mx, my), st = stationAt(mx, my);
+      return v && (!st || v.d < 7 || v.d <= st.d) ? v.v.loc : st?.s.location;
     };
     canvas.addEventListener("mouseleave", () => { setHover(null); hideCargoPop(); });
   }

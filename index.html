@@ -70,6 +70,7 @@
   td.cargo .cell { display: block; white-space: nowrap; text-overflow: ellipsis; }
   td.fuel .cell { display: block; white-space: nowrap; overflow-wrap: normal; }
   td.vid .cell { -webkit-line-clamp: unset; display: block; line-height: 1.3; }
+  td.vid .vname { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   td.vid .sub { font-size: 12px; line-height: 15px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
   tr.cargo-open td.cargo .cell { white-space: normal; -webkit-line-clamp: unset; }
   table.measuring td .cell { display: block; white-space: nowrap; }
@@ -156,6 +157,7 @@
   .s-stopped { background: #8c94a122; color: var(--muted); }
   .s-driven { background: #c39cf722; color: var(--driven); }
   .s-error { background: #ef5f5f22; color: var(--bad); }
+  #tab-vehicles td .type { white-space: normal; overflow-wrap: normal; }   /* "Factory Cart" on two lines rather than a wider column */
   .type { display: inline-flex; align-items: center; gap: 7px; }
   .vimg { width: 28px; height: 28px; object-fit: contain; margin: -6px 0; flex: none; }
   .popover .vimg { width: 24px; height: 24px; margin: -4px 0; }
@@ -653,7 +655,7 @@
   <div class="hdr-main">
     <h1><span>FICSIT</span> Monitor</h1>
     <nav class="tabs" id="tabs">
-      <button data-tab="overview">Overview</button><button data-tab="production">Production</button><button data-tab="power">Power</button><button data-tab="belts">Belts</button><button data-tab="pipes">Pipes</button><button data-tab="vehicles">Vehicles</button><button data-tab="sink">Sink</button><button data-tab="progression">Progression</button><button data-tab="inventory">Inventory</button>
+      <button data-tab="overview">Overview</button><button data-tab="vehicles">Vehicles</button><button data-tab="production">Production</button><button data-tab="power">Power</button><button data-tab="belts">Belts</button><button data-tab="pipes">Pipes</button><button data-tab="sink">Sink</button><button data-tab="progression">Progression</button><button data-tab="inventory">Inventory</button>
     </nav>
     <div class="stats" id="statsOv" data-for="overview" hidden></div>
     <div class="stats" id="statsProd" data-for="production" hidden></div>
@@ -787,8 +789,8 @@ document.addEventListener("click", e => {
 addEventListener("keydown", e => { if (e.key === "Escape" && document.querySelector(".xp-on")) setExpanded(null); });
 
 // ---- tabs -----------------------------------------------------------------------
-// #overview / #production / #power / #belts / #pipes / #vehicles / #sink / #progression / #inventory in the URL, so a tab can be bookmarked; the last one is remembered
-const TABS = { overview: "Overview", production: "Production", power: "Power", belts: "Belts", pipes: "Pipes", vehicles: "Vehicles", sink: "Sink", progression: "Progression", inventory: "Inventory" };
+// #overview / #vehicles / #production / #power / #belts / #pipes / #sink / #progression / #inventory in the URL, so a tab can be bookmarked; the last one is remembered
+const TABS = { overview: "Overview", vehicles: "Vehicles", production: "Production", power: "Power", belts: "Belts", pipes: "Pipes", sink: "Sink", progression: "Progression", inventory: "Inventory" };
 const OLD_TABS = { logistics: "belts" };   // Logistics was split into Belts and Pipes: old bookmarks open Belts
 let activeTab = (() => {
   const h = OLD_TABS[location.hash.slice(1)] || location.hash.slice(1); if (TABS[h]) return h;
