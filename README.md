@@ -93,7 +93,11 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 
 ### Vehicles
 ![Vehicles](docs/screenshots/vehicles.png)
-- **Table of every vehicle**: factory carts, tractors, trucks, fluid trucks, explorers, Cyber Wagons, trains and drones, with status (moving, docking, stopped, driven, error), speed, next stop, route, cargo, fill level, nearest station, autopilot and driver. A filter under every column; station and cargo filters are searchable multi-selects.
+- **Table of every vehicle**: factory carts, tractors, trucks, fluid trucks, explorers, Cyber Wagons, trains and drones, with status (moving, docking, stopped, driven, error), speed, fuel use, next stop, route, cargo, fill level, nearest station and autopilot. Fuel, station and cargo filters are searchable multi-selects; speed can be filtered by stopped (≤1 km/h) or moving (>1 km/h).
+- Vehicles use their reported names when available; unnamed drones use their home port, and otherwise unnamed vehicles use their next stop. If none is available, the type and ID are shown. The ID the maps use is under the name. The Overview uses the same names for vehicles needing attention.
+- Selecting a vehicle in Overview's Needs attention list opens and follows it here, clearing only filters that would hide it.
+- **Fuel** shows the fuel type and estimated items per minute. For wheeled vehicles this converts FRM's reported MW using the fuel slot item's energy value; it is not a measured average and may not reflect vehicle activity. The fuel slot can differ from the item currently burning. Drones show their home port's estimated fuel supply for continuous trips; actual use may be lower. Trains use electricity and factory carts need no fuel. Hover for details. These figures cannot yet be summed into a measured fleet average.
+- An idle drone with a full home-port buffer is shown as stopped, not an error. Drone unload warnings name the nearby route port when its location identifies it unambiguously; otherwise they do not guess which port is full.
 - **Live map** with smoothly moving markers (it only redraws while something moves). Hover a vehicle to highlight its stops; hover a station to see what's in it; click a row to follow a vehicle.
 
 ### Production
@@ -171,4 +175,4 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
   - `server.py` caches replies (1 s; 4 s for the big ones), so several open pages and the history recorder share requests, and the Overview reuses the recorder's machine snapshot.
   With one page open this costs FRM about 2–3 s of work a minute; the biggest single request (`getBelts`, a few hundred ms on a large factory) runs once a minute only while belts and pipes are on screen.
 - **Making a release**: push to `main`, then publish a GitHub release with a new tag (`vMAJOR.MINOR.PATCH`) on that commit; its description is what the Update button shows. `VERSION` is filled in with the commit by GitHub when it builds the release zip (`.gitattributes` export-subst), which is how zip copies know their version. `python tests/test_update.py` tests the updater end to end against a fake GitHub (about 30 s).
-- Code: `index.html` (page, Vehicles tab), `js/poll.js` (polling), `js/update.js` + `updater.py` (updates), `js/charts.js` (charts, tables, dropdowns), `js/map.js` (the shared map), `js/caves.js` (generated cave data, see `tools/caves`), `js/resize.js` (resizable panels), and one file per other tab.
+- Code: `index.html` (page and shared setup), `js/poll.js` (polling), `js/update.js` + `updater.py` (updates), `js/charts.js` (charts, tables, dropdowns), `js/map.js` (the shared map), `js/caves.js` (generated cave data, see `tools/caves`), `js/resize.js` (resizable panels), and one file per other tab.

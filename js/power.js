@@ -357,9 +357,9 @@ const Power = (() => {
     return Pop.head(gridLabel(g)) +
       Pop.row("Presently:", `${fmtNum(g.PowerConsumed)}/${fmtNum(cap)} MW`, g.PowerConsumed > cap ? "warn-text" : "") +
       Pop.row("Maximum:", `${fmtNum(g.PowerMaxConsumed)}/${fmtNum(max)} MW`, g.PowerMaxConsumed > max ? "warn-text" : "") +
-      section("Truck stations", stations(truckStations, "Truck Station"), stationStatus.truck) +
-      section("Train stations", stations(trainStations, "Train Station"), stationStatus.train) +
-      section("Drone ports", stations(dronePorts, "Drone Port"), stationStatus.drone) +
+      section("Truck stations", stations(Vehicles.truckStations, "Truck Station"), Vehicles.stationStatus.truck) +
+      section("Train stations", stations(Vehicles.trainStations, "Train Station"), Vehicles.stationStatus.train) +
+      section("Drone ports", stations(Vehicles.dronePorts, "Drone Port"), Vehicles.stationStatus.drone) +
       section("Power switches", switches, PowerNet.switchStatus || "loading") + itemList;
   }
 
@@ -591,7 +591,7 @@ const Power = (() => {
       gridTip.style.top = (up ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
     };
     refreshGridTip = () => { if (tipButton && !hideGridTipTimer) tipButton.isConnected ? showGridTip(tipButton) : hideGridTip(); };
-    stationListeners.add(refreshGridTip);
+    Vehicles.stationListeners.add(refreshGridTip);
     const gridsEl = $("wGrids");
     let clicked = null;   // picking a grid closes its popup (it covers the tiles) until the pointer leaves the button
     gridsEl.addEventListener("pointerover", e => {
