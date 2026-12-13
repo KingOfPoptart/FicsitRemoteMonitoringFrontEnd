@@ -91,7 +91,7 @@ const Players = {
     for (const mv of this.maps) this.push(mv);
   },
   push(mv) {   // online: solid orange + name; offline: grey, dashed outline, "(offline)"
-    mv.setPoints("players", this.list.filter(p => p.location).map(p => ({ id: p.ID, x: p.location.x, y: p.location.y, tip: () => playerTip(this.list.find(x => x.ID === p.ID) || p),
+    mv.setPoints("players", this.list.filter(p => p.location).map(p => ({ id: p.ID, x: p.location.x, y: p.location.y, z: p.location.z, tip: () => playerTip(this.list.find(x => x.ID === p.ID) || p),
       label: `${p.Name}${p.Online ? " · online" + lookLabel(p.location.pitch) : " · offline"}`, name: p.Online ? p.Name : `${p.Name} (offline)`,
       rot: typeof p.location.rotation === "number" ? p.location.rotation - 90 : null,   // FRM: compass, 0 = north
       offline: !p.Online, color: p.Online ? PLAYER_COLOR : "#8c94a1" })));
@@ -695,15 +695,22 @@ const caveLayers = () => [
   { key: "caveIn", group: "Caves", label: "Cave entrances", color: CAVE_COLOR, size: 3.5, shape: "ring", fixed: true },
   { key: "caveBlast", group: "Caves", label: "Blocked by rocks (blow them up)", color: BLAST_COLOR, size: 4, shape: "ring", fixed: true },
 ];
+// how to get from one spot to another (cm): straight-line distance over the ground, compass direction, how far up or down
+function wayTo(from, to) {
+  const dx = (to.x - from.x) / 100, dy = (to.y - from.y) / 100, up = Math.round((to.z - from.z) / 100), d = Math.hypot(dx, dy);
+  const deg = (Math.round(Math.atan2(dx, -dy) * 180 / Math.PI) + 360) % 360;   // 0 = north (-Y), clockwise
+  const far = d >= 999.5 ? `${(d / 1000).toFixed(1)} km` : `${fmtNum(d)} m`, climb = Math.abs(up) >= 5 ? `${fmtNum(Math.abs(up))} m ${up > 0 ? "up" : "down"}` : "";
+  return { deg, near: d < 5, text: d < 5 ? climb || "you're here" : `${far} ${Pop.compass(deg)} (${deg}°)${climb ? ` · ${climb}` : ""}` };
+}
 const caveTip = (c, at, title, sub, opening) => Pop.head(title, { sub }) + (opening ? Pop.row("Opening", `${fmtNum(at.w)} × ${fmtNum(at.h)}${Pop.unit("m")}`) : "") + Pop.where(at) + Pop.sec("The cave") +
   Pop.row("Entrances", fmtNum(c.entrances.length) + (c.entrances.some(e => e.blast) ? ` (${fmtNum(c.entrances.filter(e => e.blast).length)} blocked)` : "")) +
   Pop.row("Area", `${fmtNum(c.area)}${Pop.unit("m²")}`) + Pop.row("Height", `${fmtNum(c.bottom)} to ${fmtNum(c.top)}${Pop.unit("m")}`);
-const caveEntrances = () => CAVES.flatMap((c, i) => c.entrances.map((e, k) => ({ e, id: `cave${i}.${k}`, x: e.x, y: e.y, label: e.roof ? "Cave entrance (from above)" : "Cave entrance",
+const caveEntrances = () => CAVES.flatMap((c, i) => c.entrances.map((e, k) => ({ e, goal: e, id: `cave${i}.${k}`, x: e.x, y: e.y, label: e.roof ? "Cave entrance (from above)" : "Cave entrance",
   tip: () => caveTip(c, e, "Cave entrance", e.roof ? "a hole in the roof: you drop in" : "you can walk in", true) })).filter(p => !p.e.blast));
 // entrances and passages closed by cracked rocks, open once they're blown up
 const caveBlocked = () => CAVES.flatMap((c, i) => [
-  ...c.entrances.map((e, k) => ({ e, id: `cave${i}.${k}`, x: e.x, y: e.y, label: "Blocked cave entrance", tip: () => caveTip(c, e, "Blocked cave entrance", "rocks in the way: blow them up with a Nobelisk", true) })).filter(p => p.e.blast),
-  ...(c.plugs || []).map((e, k) => ({ id: `cave${i}.p${k}`, x: e.x, y: e.y, label: "Blocked passage", tip: () => caveTip(c, e, "Blocked passage", "rocks inside the cave: blow them up with a Nobelisk to get past", false) }))]);
+  ...c.entrances.map((e, k) => ({ e, goal: e, id: `cave${i}.${k}`, x: e.x, y: e.y, label: "Blocked cave entrance", tip: () => caveTip(c, e, "Blocked cave entrance", "rocks in the way: blow them up with a Nobelisk", true) })).filter(p => p.e.blast),
+  ...(c.plugs || []).map((e, k) => ({ goal: e, id: `cave${i}.p${k}`, x: e.x, y: e.y, label: "Blocked passage", tip: () => caveTip(c, e, "Blocked passage", "rocks inside the cave: blow them up with a Nobelisk to get past", false) }))]);
 function drawCaves(mv) {
   const { ctx } = mv;
   ctx.lineWidth = Math.max(0.8, 1.2 * Math.sqrt(mv.view.s / 0.3)); ctx.strokeStyle = CAVE_COLOR; ctx.fillStyle = "rgba(242,193,78,.12)"; ctx.lineJoin = "round";
@@ -1283,7 +1290,30 @@ class MapView {
       ctx.fillStyle = "rgba(13,16,19,.85)"; ctx.fillRect(x - 3, y - 9, w + 8, 18);
       ctx.fillStyle = p.offline ? "#aab1bd" : "#fff"; ctx.fillText(p.name, x + 1, y);
     }
+    // a cave entrance is hovered: over every player who's on, how to get there from where they are
+    const goal = this.hoverId && this.find(this.hoverId)?.goal;
+    if (goal) for (const [p, s, l, rad] of top) if (l.key === "players" && !p.offline) this.drawWay(r, s, rad, wayTo(p, goal), placed);
     this.drawCoords(r);
+  }
+  // a speech bubble over a player's marker: an arrow pointing the way, and the directions
+  drawWay(r, s, rad, way, placed) {
+    if (s.x < 0 || s.y < 0 || s.x > r.width || s.y > r.height) return;
+    const ctx = this.ctx, h = 24;
+    ctx.font = "600 13px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(way.text).width + (way.near ? 16 : 36), x = Math.max(4, Math.min(r.width - w - 4, s.x - w / 2));
+    const hits = y => placed.some(o => x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h);
+    let y = s.y - rad - 10 - h; while (y > 4 && hits(y)) y -= 5;
+    if (y < 4) { y = s.y + rad + 14; while (hits(y)) y += 5; }   // no room above
+    placed.push({ x, y, w, h });
+    const edge = y < s.y ? y + h : y, tip = y < s.y ? s.y - rad - 2 : s.y + rad + 2, cx = Math.max(x + 8, Math.min(x + w - 8, s.x));
+    ctx.fillStyle = "rgba(13,16,19,.95)"; ctx.strokeStyle = PLAYER_COLOR; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(cx, edge); ctx.lineTo(s.x, tip); ctx.stroke();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
+    if (!way.near) {
+      ctx.save(); ctx.translate(x + 15, y + h / 2); ctx.rotate(way.deg * Math.PI / 180); ctx.fillStyle = PLAYER_COLOR;
+      ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 2.5); ctx.lineTo(-6, 6); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = "#fff"; ctx.fillText(way.text, x + (way.near ? 8 : 28), y + h / 2 + .5);
   }
   // world X/Y under the cursor, bottom-right (in metres, like the game's map)
   drawCoords(r) {

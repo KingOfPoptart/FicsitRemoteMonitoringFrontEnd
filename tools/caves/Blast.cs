@@ -19,7 +19,7 @@ static class Blast
 
     public static List<Plug> Plugs(Game game)
     {
-        var left = new List<Piece>(game.Blastable); var groups = new List<List<Piece>>();
+        var left = game.Blastable.OrderBy(p => p.Lo.X).ThenBy(p => p.Lo.Y).ThenBy(p => p.Lo.Z).ToList(); var groups = new List<List<Piece>>();
         while (left.Count > 0)
         {
             var g = new List<Piece> { left[^1] }; left.RemoveAt(left.Count - 1); groups.Add(g);

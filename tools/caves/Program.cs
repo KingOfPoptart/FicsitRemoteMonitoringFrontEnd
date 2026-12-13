@@ -16,7 +16,8 @@ if (args.Length < 1 || !File.Exists(Path.Combine(args[0], "CommunityResources", 
 var here = AppContext.BaseDirectory;
 while (!File.Exists(Path.Combine(here, "Caves.csproj"))) here = Path.GetDirectoryName(here) ?? throw new DirectoryNotFoundException("run this from tools/caves");
 var game = new Game(args[0]);
-var found = new Finder(game).Run(Path.Combine(here, "obj", "scan"));
+var found = new Finder(game).Run(Path.Combine(here, "obj", "scan"))
+    .OrderBy(c => c.Outlines.Count > 0 ? c.Outlines[0][0].X : 0).ThenBy(c => c.Outlines.Count > 0 ? c.Outlines[0][0].Y : 0).ThenBy(c => c.Bottom).ThenBy(c => c.Area).ToList();
 var plugs = Blast.Plugs(game);
 var caves = Blast.Mark(game, Picker.Pick(found), found, plugs).OrderBy(c => c.Outlines[0][0].Y).ThenBy(c => c.Outlines[0][0].X).ToList();
 
