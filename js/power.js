@@ -528,11 +528,11 @@ const Power = (() => {
                   all: () => { const has = new Set(unitRows().map(r => r.gridG));
                     return [...groups.filter(g => has.has(g)).map((g, i) => ({ value: gridLabel(g), ord: i })), { value: "Not Connected", ord: groups.length }]; } },
         val: r => r.gridG ? groups.indexOf(r.gridG) : groups.length, cell: r => r.gridG ? esc(gridLabel(r.gridG)) : `<span class="muted">Not Connected</span>` },
-      { key: "mw", label: "MW", num: true, minW: 104,
+      { key: "mw", label: "MW", num: true, fitContent: true, minW: 104,
         filter: { value: r => (r.kind === "gen" ? r.out : r.ctrl.use) > 0 ? "Power flowing" : "None (0 MW)", noun: "",
                   all: () => [{ value: "Power flowing" }, { value: "None (0 MW)" }] }, title: "Generators: output now / capacity. Switches: power going through now / max",
         val: r => r.kind === "gen" ? r.out : r.ctrl.use,
-        cell: r => r.kind === "gen" ? `${fmtNum(r.out, 1)} <span class="muted">/ ${fmtNum(r.cap, 0)}</span><br>${bar(r.cap ? r.out / r.cap : 0, "var(--s1)")}`
+        cell: r => r.kind === "gen" ? `${fmtNum(r.out, 1)} <span class="muted">/ ${fmtNum(r.cap, 0)}</span><span class="cell-bar">${bar(r.cap ? r.out / r.cap : 0, "var(--s1)")}</span>`
                                     : `${fmtNum(r.ctrl.use, 1)} <span class="muted">/ ${fmtNum(r.ctrl.max, 0)}</span>` },
       { key: "detail", label: "Fuel · controls", minW: 200,
         filter: { placeholder: "fuel, building…", text: r => r.kind === "gen" ? `${r.fuel?.Name || ""} ${r.sup ? "water" : ""}`
