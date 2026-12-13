@@ -99,7 +99,8 @@ function coverageIndex(spans, t) {
 
 /**
  * Line chart over time. One instance per container; call .update(data) with new data.
- * data = { t: [unix s], interval: s, series: [{ key, name, color, values: [..], dash?, area? }], unit, yMax?, tMin?, tMax?, coverage? }
+ * data = { t: [unix s], interval: s, series: [{ key, name, color, values: [..], dash?, area? }], unit, yMax?, tMin?, tMax?, coverage?, host? }
+ * coverage = [[from, to], ...] there are samples for (the rest is hatched); host = the same for when the server was running
  * Gaps: null values, or a time jump > 3 intervals, break the line.
  */
 let chartPatternId = 0;
@@ -210,8 +211,7 @@ class LineChart {
       const head = document.createElement("div"); head.className = "lc-tip-head";
       head.textContent = new Date(time * 1000).toLocaleString();
       const note = document.createElement("div");
-      const recentPoll = d.t.some(t => Math.abs(t - time) <= 2.5);
-      note.textContent = recentPoll ? "The web host (server.py) was running, but it could not get valid power data from FRM." :
+      note.textContent = d.host && coverageIndex(d.host, time) >= 0 ? "The web host (server.py) was running, but it could not get valid power data from FRM." :
         "The web host (server.py) was not running during this interval.";
       this.tip.append(head, note); this.tip.style.display = "block";
       const tw = this.tip.offsetWidth;
