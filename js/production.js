@@ -515,7 +515,7 @@ const Production = (() => {
         filter: { value: r => r.building, noun: "buildings", get: () => ui.bld, set: v => { ui.bld = v; saveUi(); },
                   all: () => [...new Set([...GAME_BUILDINGS, ...machines.map(m => m.building)])].map(b => ({ value: b, label: icon(b, "icon sm") + esc(b) })) }, cell: r => `<span class="with-icon">${icon(r.building)}<span>${esc(r.building)}<br><span class="muted sub">${esc(shortId(r.id))}</span></span></span>` },
       { key: "recipe", label: "Recipe", minW: 96, filter: { value: r => r.recipe || "No recipe", noun: "recipes" }, val: r => r.recipe,
-        cell: r => r.recipe ? `<span class="with-icon">${icon(r.outputs[0]?.name, "icon sm")}${esc(r.recipe)}</span>` : `<span class="muted">–</span>` },
+        cell: r => r.recipe ? `<span class="with-icon recipe">${icon(r.outputs[0]?.name, "icon sm")}<span>${esc(r.recipe)}</span></span>` : `<span class="muted">–</span>` },
       { key: "status", label: "Status", minW: 96,
         filter: { value: r => r.status, noun: "statuses", get: () => ui.st, set: v => { ui.st = v; saveUi(); },
                   all: () => Object.entries(M_STATUS).map(([k, v]) => ({ value: k, label: `<i class="sw" style="background:${v.color}"></i> ${esc(v.label)}` })) },
