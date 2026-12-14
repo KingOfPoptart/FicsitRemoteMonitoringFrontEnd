@@ -118,6 +118,7 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - Geothermal output follows its fluctuating current capacity. Generator-type history records the corrected value after the monitor restarts; older samples are unchanged.
 - **Grid layout**: each grid's sections, following the switches out from the generators.
 - Generation by generator type and consumption by building type, beside the grid layout. Hoverpacks connected to the grid are listed with the players wearing them, if FRM reports equipped items (`Equipment` on `getPlayer`); without it they are left out.
+- Hover a building, switch or pole count in **Grid layout**, or a row in **Generation** or **Consumption**, to ring those on the map; click to zoom to them. Click a pole, generator or switch on the map to pick its grid or its table row. The red "fuse tripped" warning in the header jumps to each tripped grid in turn.
 - A map of the power network: lines (red when their grid has no power or its fuse tripped, on every map), poles, wall outlets, towers, switches and power storage, with the selected grid bright and the rest faded.
 
 ### Belts
