@@ -252,6 +252,25 @@ const Power = (() => {
         else need.use = true;
       }
     }
+    applyEmphasis(em, need);
+  }
+  // Generation / Consumption bar hover: ring every matching building on the selected grid
+  function emphasizeBreakdown(kind, name) {
+    if (!map || !name) return;
+    sideShown = null;
+    const g = grid(), em = new Map(), color = "#fa9549", need = {};
+    if (kind === "gen") {
+      for (const x of gens) if (onGrid(x.pi, g) && x.type === name && x.id) { em.set(x.id, color); need.gens = true; }
+    } else {
+      for (const u of usage) if (onGrid(u.PowerInfo, g) && u.Name === name && u.ID) {
+        em.set(u.ID, color);
+        if (/PowerStorage/.test(u.ClassName || "")) need.pstorage = true;
+        else need.use = true;
+      }
+    }
+    applyEmphasis(em, need);
+  }
+  function applyEmphasis(em, need) {
     const turn = {};
     for (const k of Object.keys(need)) if (!map.isOn(k)) turn[k] = true;
     if (Object.keys(turn).length) map.setLayers(turn);
@@ -511,9 +530,10 @@ const Power = (() => {
       byType.set(x.type, t);
     }
     hbars($("wGen"), [...byType.values()].sort((a, b) => b.cap - a.cap).map(t => ({
+      key: t.type,
       label: `<span class="with-icon">${icon(t.type, "icon sm")}<span>${esc(t.type)}<br><span class="muted sub">${t.on} of ${t.n} running${[...t.fuels].map(([f, r]) => ` · ${fmtRate(r)} ${esc(f)}/min`).join("")}</span></span></span>`,
       value: t.out, cap: t.cap, text: `<b>${fmtNum(t.out)}</b> <span class="muted">/ ${fmtNum(t.cap)} MW</span>`,
-      title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity`,
+      title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity · click to find on the map`,
     })), { color: "var(--s1)", capColor: "var(--track)" });
 
     // consumption by building type (top 10 and Hoverpacks, rest folded into Other)
@@ -530,9 +550,10 @@ const Power = (() => {
         cur: rest.reduce((a, r) => a + r.cur, 0), max: rest.reduce((a, r) => a + r.max, 0) });
     }
     hbars($("wUse"), rows.map(b => ({
+      key: b.other ? undefined : b.name,
       label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.players?.length ? b.players.map(esc).join(", ") : `${b.n} building${b.n === 1 ? "" : "s"}`}</span></span></span>`,
       value: b.cur, cap: b.max, text: `<b>${fmtNum(b.cur, b.cur < 10 ? 1 : 0)}</b> <span class="muted">/ ${fmtNum(b.max, b.max < 10 ? 1 : 0)} MW</span>`,
-      title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once`,
+      title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to find on the map"}`,
     })), { color: "var(--s2)", capColor: "var(--track)" });
     const unpowered = usage.filter(u => u.PowerInfo && u.PowerInfo.CircuitID === -1 && /Build_(Constructor|Smelter|Assembler|Foundry|Manufacturer|Refinery|Packager|Blender|HadronCollider|Converter|QuantumEncoder|Miner|WaterPump|OilPump)/.test(u.ClassName || u.ID)).length;
     $("wUnpowered").textContent = unpowered ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
@@ -653,8 +674,8 @@ const Power = (() => {
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>
             <div class="card-body" id="wLayout"></div></section>
           <section class="card w-break"><div class="break-cols">
-            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">output now · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
-            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">by building type · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
+            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
+            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
               <p class="warn-text small" id="wUnpowered"></p></div></div></section>
           </div>
         </div>
@@ -837,6 +858,28 @@ const Power = (() => {
       if (el !== layHover) { layHover = el; emphasizeLayout(el); }
       map.fitEmphasis();
     });
+    // Generation / Consumption bars → map emphasis; click fits the map to them
+    const bindBreakdown = (el, kind) => {
+      let hover = null;
+      const clear = () => {
+        if (!hover) return;
+        hover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
+      };
+      el.addEventListener("mouseover", e => {
+        const row = e.target.closest(".hb[data-key]");
+        if (row === hover) return;
+        if (!row) { clear(); return; }
+        hover = row; emphasizeBreakdown(kind, row.dataset.key);
+      });
+      el.addEventListener("mouseleave", clear);
+      el.addEventListener("click", e => {
+        const row = e.target.closest(".hb[data-key]"); if (!row) return;
+        if (row !== hover) { hover = row; emphasizeBreakdown(kind, row.dataset.key); }
+        map.fitEmphasis();
+      });
+    };
+    bindBreakdown($("wGen"), "gen");
+    bindBreakdown($("wUse"), "use");
   }
 
   function selectGrid(grid) {
