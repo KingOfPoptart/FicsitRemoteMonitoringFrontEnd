@@ -351,7 +351,7 @@ const Power = (() => {
     const tot = k => groups.reduce((a, x) => a + x[k], 0);
     $("statsPower").innerHTML = `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>MW used</span><span class="stat"><b>${fmtNum(tot("PowerCapacity"))}</b>MW capacity</span>` +
       (groups.length > 1 ? `<span class="stat"><b>${groups.length}</b>grids</span>` : "") +
-      (groups.some(x => x.FuseTriggered) ? `<span class="stat" style="color:var(--bad)"><b>⚠</b>fuse tripped</span>` : "");
+      (groups.some(x => x.FuseTriggered) ? `<span class="stat fuse-cycle" style="color:var(--bad)" data-fuse-cycle role="button" title="Click to show the next tripped grid"><b>⚠</b>fuse tripped</span>` : "");
     $("wFuse").style.display = g.FuseTriggered ? "block" : "none";
     $("wFuse").textContent = `⚠ ${g.all ? groups.filter(x => x.FuseTriggered).map(gridName).join(", ") : gridName(g)}: the fuse has tripped — everything on it is off. Reset it at any power pole or generator (and fix the overload first: consumption ${fmtNum(g.PowerConsumed)} MW vs present capacity ${fmtNum(g.PowerCapacity)} MW).`;
   }
@@ -818,6 +818,7 @@ const Power = (() => {
       if (sb && sb.dataset.g === "range") { selectRange(+sb.dataset.v); }
     });
     $("wUnitClear").addEventListener("click", () => unitTable.clearFilters());
+    $("statsPower").addEventListener("click", e => { if (e.target.closest("[data-fuse-cycle]")) cycleTrippedGrid(); });
     // layout chips/switches → map emphasis; click fits the map to them
     let layHover = null;
     const clearLayHover = () => {
@@ -841,6 +842,15 @@ const Power = (() => {
   function selectGrid(grid) {
     if (String(ui.grid) === String(grid)) return;   // already selected: don't reset map zoom/pan
     ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); map?.fit();
+  }
+  // header "fuse tripped" chip: cycle through tripped grids (same as picking one in the grid list)
+  function cycleTrippedGrid() {
+    const tripped = groups.filter(g => g.FuseTriggered);
+    if (!tripped.length) return;
+    const i = tripped.findIndex(g => String(g.CircuitGroupID) === String(ui.grid));
+    const next = String(tripped[(i + 1) % tripped.length].CircuitGroupID);
+    if (String(ui.grid) === next) { map?.fit(); return; }   // only one tripped and already selected
+    selectGrid(next);
   }
 
   function selectRange(range) {
