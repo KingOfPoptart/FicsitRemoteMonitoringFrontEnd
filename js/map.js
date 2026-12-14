@@ -49,6 +49,17 @@ const Pop = {
     if (!g) return circuit == null || circuit < 0 ? Pop.row("Grid", `<span class="bad-text">not connected</span>`) : "";
     return Pop.row("Grid", g.FuseTriggered ? `<span class="bad-text">fuse tripped</span>` : `${fmtNum(g.PowerConsumed)}${Pop.unit(`of ${fmtNum(g.PowerCapacity || g.PowerProduction)} MW used`)}`);
   },
+  // Power tab map tips: named Grid section with separate consumption / production
+  gridDetail(circuit) {
+    if (circuit == null || circuit < 0) return Pop.sec("Grid") + Pop.row("Name", `<span class="bad-text">not connected</span>`);
+    const g = PowerNet.gridOf(circuit);
+    if (!g) return "";
+    const name = (typeof Power !== "undefined" && Power.gridLabel) ? Power.gridLabel(g) : `Group ${g.CircuitGroupID}`;
+    return Pop.sec("Grid") +
+      Pop.row("Name", g.FuseTriggered ? `<span class="bad-text">${esc(name)}</span>` : esc(name)) +
+      Pop.row("Consumption", `${fmtNum(g.PowerConsumed)}${Pop.unit("MW")}`) +
+      Pop.row("Production", `${fmtNum(g.PowerProduction)}${Pop.unit("MW")}`);
+  },
 };
 
 /**
@@ -322,16 +333,47 @@ const PowerNet = {
     this.groupOf = new Map((ok(w) || []).flatMap(gr => (gr.AssociatedCircuits || []).map(c => [c, gr.CircuitGroupID])));
     this.poles = poles.map(x => ({ ...x, kind: /Tower/i.test(x.ClassName) ? "towers" : /Wall/i.test(x.ClassName) ? "outlets" : "poles", circuits: [x.CircuitID] }));
     this.switchStatus = s.status === "fulfilled" ? "ready" : "unavailable";
-    this.switches = (ok(s) || []).map(x => ({ ...x, circuits: [x.Primary, x.Secondary] }));
+    // a switch joins two circuits; keep both for map membership, but wire ends must pick one side (see near/sideOfSwitch)
+    this.switches = (ok(s) || []).map(x => ({ ...x, isSwitch: true, circuits: [x.Primary, x.Secondary] }));
     this.storage = usage.filter(x => /PowerStorage/.test(x.ClassName || x.ID)).map(x => ({ ...x, circuits: [x.PowerInfo?.CircuitID] }));
     // everything with a circuit and a place: what a line's end can attach to
     this.things = [...this.poles, ...this.switches, ...usage.filter(x => x.location && x.PowerInfo?.CircuitID >= 0).map(x => ({ location: x.location, circuits: [x.PowerInfo.CircuitID] })),
                    ...gens.filter(x => x.location && x.PowerInfo?.CircuitID >= 0).map(x => ({ location: x.location, circuits: [x.PowerInfo.CircuitID] }))];
+    const dist2 = (t, q) => (t.location.x - q.x) ** 2 + (t.location.y - q.y) ** 2 + ((t.location.z - q.z) ** 2) / 4;
     const near = q => { let best = null, bd = 2500 ** 2;   // within 25 m
-      for (const t of this.things) { const d = (t.location.x - q.x) ** 2 + (t.location.y - q.y) ** 2 + ((t.location.z - q.z) ** 2) / 4; if (d < bd) { bd = d; best = t; } }
-      return best ? best.circuits : []; };
-    this.wires = (ok(c) || []).map(x => ({ a: worldToImg(x.location0.x, x.location0.y), b: worldToImg(x.location1.x, x.location1.y),
-      circuits: [...new Set([...near(x.location0), ...near(x.location1)])].filter(c => c >= 0) }));
+      for (const t of this.things) { const d = dist2(t, q); if (d < bd) { bd = d; best = t; } }
+      return best; };
+    // which side of a switch a wire end is on: prefer the circuit that matches the other end, else left/right of facing
+    const sideOfSwitch = (sw, q, hint) => {
+      const sides = [sw.Primary, sw.Secondary].filter(c => c >= 0);
+      if (hint?.length) {
+        const hit = sides.filter(c => hint.includes(c));
+        if (hit.length === 1) return hit;
+        const groups = new Set(hint.map(c => this.groupOf.get(c)));
+        const byGroup = sides.filter(c => groups.has(this.groupOf.get(c)));
+        if (byGroup.length === 1) return byGroup;
+      }
+      // FRM rotation: 0 = north; +X east, +Y south → "right" of facing is (cos θ, sin θ)
+      const rot = ((sw.location?.rotation ?? 0) * Math.PI) / 180;
+      const dx = q.x - sw.location.x, dy = q.y - sw.location.y;
+      const right = dx * Math.cos(rot) + dy * Math.sin(rot) >= 0;
+      const pick = right ? sw.Primary : sw.Secondary;
+      return pick >= 0 ? [pick] : sides.slice(0, 1);
+    };
+    this.wires = (ok(c) || []).map(x => {
+      // resolve non-switch ends first so a switch end can inherit the matching Primary/Secondary
+      const t0 = near(x.location0), t1 = near(x.location1);
+      let c0 = t0 && !t0.isSwitch ? (t0.circuits || []) : [];
+      let c1 = t1 && !t1.isSwitch ? (t1.circuits || []) : [];
+      if (t0?.isSwitch) c0 = sideOfSwitch(t0, x.location0, c1);
+      if (t1?.isSwitch) c1 = sideOfSwitch(t1, x.location1, c0);
+      if (t0?.isSwitch && t1?.isSwitch) {   // rare: switch-to-switch — re-resolve with the other side's pick
+        c0 = sideOfSwitch(t0, x.location0, c1);
+        c1 = sideOfSwitch(t1, x.location1, c0);
+      }
+      return { a: worldToImg(x.location0.x, x.location0.y), b: worldToImg(x.location1.x, x.location1.y),
+        circuits: [...new Set([...c0, ...c1])].filter(c => c >= 0) };
+    });
     for (const mv of this.maps) this.push(mv);
     for (const f of this.listeners) f();
   },
@@ -350,11 +392,14 @@ function poleTip(x) {
   const full = x.Connections >= x.MaxConnections;
   return Pop.head(x.Name, { id: shortId(x.ID), sub: x.kind === "towers" ? "power tower" : x.kind === "outlets" ? "wall outlet" : "power pole",
                             status: x.CircuitID >= 0 ? "Connected" : "No grid", color: x.CircuitID >= 0 ? POWER_COLOR : "var(--bad)" }) +
-    Pop.sec("Wiring") + Pop.row("Wires", `${x.Connections}${Pop.unit(`of ${x.MaxConnections}${full ? " · full" : ""}`)}`) + Pop.grid(x.CircuitID) + Pop.where(x.location);
+    Pop.sec("Wiring") + Pop.row("Wires", `${x.Connections}${Pop.unit(`of ${x.MaxConnections}${full ? " · full" : ""}`)}`) + Pop.where(x.location) + Pop.gridDetail(x.CircuitID);
 }
 function switchTip(x) {
   const side = (on, c) => { if (!on) return `<span class="muted">nothing</span>`; const g = PowerNet.gridOf(c);
-    return g ? `${fmtNum(g.PowerConsumed)}${Pop.unit(`of ${fmtNum(g.PowerCapacity || g.PowerProduction)} MW`)}` : "–"; };
+    if (!g) return "–";
+    const name = (typeof Power !== "undefined" && Power.gridLabel) ? Power.gridLabel(g) : null;
+    const mw = `${fmtNum(g.PowerConsumed)}${Pop.unit(`of ${fmtNum(g.PowerCapacity || g.PowerProduction)} MW`)}`;
+    return name ? `${esc(name)} · ${mw}` : mw; };
   return Pop.head(x.SwitchTag || x.Name || "Power Switch", { id: shortId(x.ID), sub: x.Priority >= 0 ? `priority switch · group ${x.Priority || "undefined"}` : "power switch",
                                                              status: x.IsOn ? "On" : "Off", color: x.IsOn ? POWER_COLOR : "var(--muted)" }) +
     Pop.sec("Connects") + Pop.row("Side 1", side(x.Connected0, x.Primary)) + Pop.row("Side 2", side(x.Connected1, x.Secondary)) +
@@ -368,7 +413,7 @@ function pstorageTip(x) {
       (g.BatteryCapacity ? Pop.row("Stored", `${fmtNum(g.BatteryCapacity * g.BatteryPercent / 100)}${Pop.unit(`of ${fmtNum(g.BatteryCapacity)} MWh`)}`) : "") +
       (g.BatteryInput ? Pop.row("Charging", `${fmtNum(g.BatteryInput, 1)}${Pop.unit("MW")}`) : "") + (g.BatteryOutput ? Pop.row("Supplying", `${fmtNum(g.BatteryOutput, 1)}${Pop.unit("MW")}`) : "") +
       (t(g.BatteryTimeFull) ? Pop.row("Full in", g.BatteryTimeFull) : "") + (t(g.BatteryTimeEmpty) ? Pop.row("Empty in", g.BatteryTimeEmpty) : "") : "") +
-    Pop.sec("This one") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.grid(pi.CircuitID) + Pop.where(x.location);
+    Pop.sec("This one") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.where(x.location) + Pop.gridDetail(pi.CircuitID);
 }
 function drawPowerLines(mv, keep) {
   if (!mv.isOn("wires") || !PowerNet.wires.length) return;
@@ -842,6 +887,7 @@ class MapView {
       const r = this.canvas.getBoundingClientRect(), v = this.view;
       const ix = (e.clientX - r.left - v.ox) / v.s, iy = (e.clientY - r.top - v.oy) / v.s;
       this.mouseWorld = { x: WORLD.x0 + ix / IMG * (WORLD.x1 - WORLD.x0), y: WORLD.y0 + iy / IMG * (WORLD.y1 - WORLD.y0) };
+      this.tipAt = { x: e.clientX, y: e.clientY };
       this.draw();
       if (drag) return;
       // what's under the cursor: a marker if the cursor is right on it (or it's nearer than a belt/pipe), else the line
@@ -867,7 +913,7 @@ class MapView {
     });
     this.canvas.addEventListener("mouseleave", () => {
       if (this.hoverNet) { this.hoverNet = null; opts.onNetHover && opts.onNetHover(null); }
-      this.mouseWorld = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); } hideCargoPop(); });
+      this.mouseWorld = null; this.tipAt = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); } hideCargoPop(); });
     mapImg.addEventListener("load", () => this.draw());
     this.renderButtons();
     for (const src of SOURCES) src.attach(this);
@@ -1208,6 +1254,13 @@ class MapView {
     this.canvas.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   highlight(id) { if (id !== this.hoverId) { this.hoverId = id; this.draw(); } }
+  // rebuild the open hover popup in place (e.g. Power tab's 2s getPower refresh) without moving the mouse
+  refreshHoverTip() {
+    if (!this.tipAt || this.hoverId == null || cargoPop.dataset.powerTile || cargoPop.dataset.clip) return;
+    const p = this.find(this.hoverId); if (!p) return;
+    const tip = p.tip ? p.tip() : this.opts.tooltip ? this.opts.tooltip(p) : p.label && `<div class="row"><span>${esc(p.label)}</span></div>`;
+    if (tip) showPopAt(tip, this.tipAt.x, this.tipAt.y);
+  }
   // emphasis: Map id -> ring colour; those points stand out and everything else fades (null clears it)
   setEmphasis(m) { this.emphasis = m && m.size ? m : null; this.draw(); }
   fitEmphasis() {
