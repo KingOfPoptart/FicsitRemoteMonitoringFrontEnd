@@ -234,6 +234,29 @@ const Power = (() => {
     em.set(row.id, "#ffffff");
     map.setEmphasis(em);
   }
+  // Grid layout chip/switch hover: ring matching map markers
+  function emphasizeLayout(el) {
+    if (!map || !el) return;
+    sideShown = null;   // pause switch-side rings so the 2s poll doesn't overwrite this hover
+    const kind = el.dataset.k, circuit = +el.dataset.c, em = new Map(), color = "#fa9549", need = {};
+    if (kind === "__switch__") {
+      if (el.dataset.id) em.set(el.dataset.id, "#ffffff");
+      need.switches = true;
+    } else if (kind === "__poles__") {
+      for (const p of PowerNet.poles) if (p.CircuitID === circuit && p.ID) { em.set(p.ID, color); need[p.kind] = true; }
+    } else {
+      for (const x of gens) if (x.pi?.CircuitID === circuit && x.type === kind && x.id) { em.set(x.id, color); need.gens = true; }
+      for (const u of usage) if (u.PowerInfo?.CircuitID === circuit && u.Name === kind && u.ID) {
+        em.set(u.ID, color);
+        if (/PowerStorage/.test(u.ClassName || "")) need.pstorage = true;
+        else need.use = true;
+      }
+    }
+    const turn = {};
+    for (const k of Object.keys(need)) if (!map.isOn(k)) turn[k] = true;
+    if (Object.keys(turn).length) map.setLayers(turn);
+    map.setEmphasis(em.size ? em : null);
+  }
   function switchPop(r) {
     const list = side => side.names.slice(0, 6).map(([k, n]) => Pop.row(esc(k), `×${n}`)).join("") || Pop.note("nothing but wires");
     return Pop.head(r.name, { id: shortId(r.id), sub: r.priority >= 0 ? `priority switch · group ${prioLabel(r.priority)}` : "power switch",
@@ -418,15 +441,17 @@ const Power = (() => {
       const n = {}; gens.filter(on(c)).forEach(x => n[x.type] = (n[x.type] || 0) + 1);
       usage.filter(u => on(c)(u) && !/Generator|Burner|Power Plant/.test(u.Name)).forEach(u => n[u.Name] = (n[u.Name] || 0) + 1);
       const poles = PowerNet.poles.filter(p => p.CircuitID === c).length;
-      const items = Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span class="with-icon">${icon(k, "icon sm")}${v} × ${esc(k)}</span>`);
-      return items.join("") + (poles ? `<span class="muted">${poles} pole${poles === 1 ? "" : "s"}</span>` : "");
+      // data-lay: hover rings matching map markers (circuit + type, or poles)
+      const hit = (k, cls, label) => `<span class="${cls}" data-lay data-c="${c}" data-k="${esc(k)}">${label}</span>`;
+      const items = Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => hit(k, "with-icon lay-hit", `${icon(k, "icon sm")}${v} × ${esc(k)}`));
+      return items.join("") + (poles ? hit("__poles__", "muted lay-hit", `${poles} pole${poles === 1 ? "" : "s"}`) : "");
     };
     const genMW = c => gens.filter(on(c)).reduce((a, x) => a + x.cap, 0);
     const node = c => { const body = contents(c); return body ? `<div class="lay-node"><div class="lay-items">${body}</div></div>` : ""; };
     const switchEl = s => {
       const name = s.SwitchTag || s.Name || "Power Switch";
       const swType = s.Priority >= 0 ? "Priority Power Switch" : "Power Switch";
-      return `<div class="lay-switch">${icon(swType, "icon sm")}<span class="pill" style="color:${s.IsOn ? "var(--ok)" : "var(--bad)"};background:color-mix(in srgb, ${s.IsOn ? "var(--ok)" : "var(--bad)"} 14%, transparent)">${s.IsOn ? "on" : "off"}</span>
+      return `<div class="lay-switch lay-hit" data-lay data-k="__switch__" data-id="${esc(s.ID)}">${icon(swType, "icon sm")}<span class="pill" style="color:${s.IsOn ? "var(--ok)" : "var(--bad)"};background:color-mix(in srgb, ${s.IsOn ? "var(--ok)" : "var(--bad)"} 14%, transparent)">${s.IsOn ? "on" : "off"}</span>
         <b>${esc(name)}</b>${s.Priority >= 0 ? ` <span class="muted">priority switch · ${s.Priority === 0 ? "Undefined (turns off first)" : `group ${s.Priority}`}</span>` : ` <span class="muted">switch</span>`}</div>`;
     };
     // circuits reachable from c by walking switch Primary/Secondary edges
@@ -793,6 +818,24 @@ const Power = (() => {
       if (sb && sb.dataset.g === "range") { selectRange(+sb.dataset.v); }
     });
     $("wUnitClear").addEventListener("click", () => unitTable.clearFilters());
+    // layout chips/switches → map emphasis; click fits the map to them
+    let layHover = null;
+    const clearLayHover = () => {
+      if (!layHover) return;
+      layHover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
+    };
+    $("wLayout").addEventListener("mouseover", e => {
+      const el = e.target.closest("[data-lay]");
+      if (el === layHover) return;
+      if (!el) { clearLayHover(); return; }
+      layHover = el; emphasizeLayout(el);
+    });
+    $("wLayout").addEventListener("mouseleave", clearLayHover);
+    $("wLayout").addEventListener("click", e => {
+      const el = e.target.closest("[data-lay]"); if (!el) return;
+      if (el !== layHover) { layHover = el; emphasizeLayout(el); }
+      map.fitEmphasis();
+    });
   }
 
   function selectGrid(grid) {
