@@ -314,7 +314,7 @@ const Power = (() => {
         (g.water != null ? Pop.row("Tank", pct(g.water)) : "") : "") +
       (/GeneratorNuclear/i.test(raw.ClassName || "") ? Pop.sec("Waste") +
         (Array.isArray(raw.WasteInventory) ? Pop.items(raw.WasteInventory) : Pop.note("not reported by FRM")) : "") +
-      Pop.where(raw.location) + Pop.gridDetail(g.pi?.CircuitID);
+      Pop.gridWhere(g.pi?.CircuitID, raw.location);
   }
   // anything else that uses power
   const noPower = pi => {
@@ -325,7 +325,7 @@ const Power = (() => {
   const usePop = u => { const pi = u.PowerInfo || {}, off = noPower(pi), on = pi.PowerConsumed > 0.11;
     return Pop.head(u.Name, { id: shortId(u.ID), sub: u.PlayerName ? `worn by ${esc(u.PlayerName)}` : "uses power", status: off ? "No power" : on ? "Drawing power" : "Idle",
                               color: off ? "var(--bad)" : on ? POWER_COLOR : "var(--muted)" }) + (Pop.powerWhy(pi) || (off ? Pop.why("bad", "No power: nothing is reaching it from its grid") : "")) +
-      Pop.sec("Power") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.where(u.location) + Pop.gridDetail(pi.CircuitID); };
+      Pop.sec("Power") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.gridWhere(pi.CircuitID, u.location); };
 
   async function pollHistory() {
     try {
@@ -437,18 +437,20 @@ const Power = (() => {
   }
 
   // ---- grid layout: start at the circuit with the generators and follow the switches outward
+  let layoutShown = null;   // only touch the page when it changes: a rebuild drops the hover and swallows clicks
+  const setLayout = html => { if (html !== layoutShown) $("wLayout").innerHTML = layoutShown = html; };
   function renderLayout(g) {
     if (g.all) {   // each grid with its own layout, under its name
       const parts = groups.map(x => [x, layoutHtml(x)]).filter(([, h]) => h);
       $("wLayoutCard").style.display = parts.length ? "" : "none";
-      $("wLayout").innerHTML = parts.map(([x, h]) => `<h3>${esc(gridName(x))}</h3>${h}`).join("");
+      setLayout(parts.map(([x, h]) => `<h3>${esc(gridName(x))}</h3>${h}`).join(""));
       $("wLayoutHint").textContent = `${groups.length} grids · starting from the generators`;
       return;
     }
     const html = layoutHtml(g);
     $("wLayoutCard").style.display = html ? "" : "none";
     if (!html) return;
-    $("wLayout").innerHTML = html;
+    setLayout(html);
     const circuits = g.AssociatedCircuits || [], sw = PowerNet.switches.filter(s => s.circuits.some(c => circuits.includes(c)));
     $("wLayoutHint").textContent = `${circuits.length} section${circuits.length === 1 ? "" : "s"} joined by ${sw.length} switch${sw.length === 1 ? "" : "es"} · starting from the generators`;
   }
@@ -480,7 +482,7 @@ const Power = (() => {
       into.add(c);
       for (const s of sw.filter(s => s.circuits.includes(c))) {
         const other = s.circuits.find(x => x !== c);
-        if (other != null) markReachable(other, into);
+        if (other >= 0) markReachable(other, into);   // -1: nothing wired to that side
       }
     };
     const seen = new Set();
@@ -489,7 +491,7 @@ const Power = (() => {
       for (const s of sw.filter(s => s.circuits.includes(c))) {
         const other = s.circuits.find(x => x !== c);
         if (other == null || seen.has(other)) continue;
-        html += `<div class="lay-branch">${switchEl(s)}<div class="lay-nest">${branch(other)}</div></div>`;
+        html += `<div class="lay-branch">${switchEl(s)}<div class="lay-nest">${other >= 0 ? branch(other) : ""}</div></div>`;
       }
       return html;
     };
@@ -505,15 +507,15 @@ const Power = (() => {
       markReachable(c, reach);
     }
     const primary = roots[0];
-    // leaf orphans: in AssociatedCircuits but not behind any switch edge we can place in the tree
-    const hasChildInGrid = c => sw.some(s => s.circuits.includes(c) && s.circuits.some(x => x !== c && x != null && circuits.includes(x)));
-    const orphans = roots.slice(1).filter(c => !hasChildInGrid(c));
-    const trailing = roots.slice(1).filter(c => hasChildInGrid(c));
+    // orphans: in AssociatedCircuits but no switch touches them
+    const hasSwitch = c => sw.some(s => s.circuits.includes(c));
+    const orphans = roots.slice(1).filter(c => !hasSwitch(c));
+    const trailing = roots.slice(1).filter(hasSwitch);
 
     seen.add(primary);
     let tree = node(primary) + branchSwitches(primary);
     for (const c of trailing) if (!seen.has(c)) tree += branch(c);
-    let html = `<div class="lay-tree">${tree}</div>`;
+    let html = tree && `<div class="lay-tree">${tree}</div>`;   // "" when the grid is nothing but wires
     // outside the spine so they don't look like children of the last switch (skip empty wire-only nodes)
     const extra = orphans.filter(c => !seen.has(c)).map(c => node(c)).filter(Boolean);
     if (extra.length) html += `<div class="lay-extra">${extra.join("")}</div>`;
@@ -658,6 +660,14 @@ const Power = (() => {
   }
 
   // ---- markup + events ---------------------------------------------------------------------------
+  // clicks on something the refresh rebuilds: if that happens between press and release there's no click on it
+  // (Chromium reports the container, Firefox nothing), so then the release counts for what was pressed
+  function onPress(el, sel, fn) {
+    let pressed = null;
+    el.addEventListener("pointerdown", e => { pressed = e.button === 0 ? e.target.closest(sel) : null; });
+    el.addEventListener("pointerup", e => { if (pressed && !pressed.isConnected && e.target.closest(sel)) fn(pressed); pressed = null; });
+    el.addEventListener("click", e => { const hit = e.target.closest(sel); if (hit) fn(hit); });
+  }
   function init() {
     root.innerHTML = `<div class="mt-left">
       <div class="toolbar"><div class="seg-group" id="wGridGroup"><span class="lbl">Grid</span><span id="wGrids"></span></div></div>
@@ -840,7 +850,7 @@ const Power = (() => {
       if (sb && sb.dataset.g === "range") { selectRange(+sb.dataset.v); }
     });
     $("wUnitClear").addEventListener("click", () => unitTable.clearFilters());
-    $("statsPower").addEventListener("click", e => { if (e.target.closest("[data-fuse-cycle]")) cycleTrippedGrid(); });
+    onPress($("statsPower"), "[data-fuse-cycle]", cycleTrippedGrid);
     // layout chips/switches → map emphasis; click fits the map to them
     let layHover = null;
     const clearLayHover = () => {
@@ -854,8 +864,7 @@ const Power = (() => {
       layHover = el; emphasizeLayout(el);
     });
     $("wLayout").addEventListener("mouseleave", clearLayHover);
-    $("wLayout").addEventListener("click", e => {
-      const el = e.target.closest("[data-lay]"); if (!el) return;
+    onPress($("wLayout"), "[data-lay]", el => {
       if (el !== layHover) { layHover = el; emphasizeLayout(el); }
       map.fitEmphasis();
     });
@@ -873,8 +882,7 @@ const Power = (() => {
         hover = row; emphasizeBreakdown(kind, row.dataset.key);
       });
       el.addEventListener("mouseleave", clear);
-      el.addEventListener("click", e => {
-        const row = e.target.closest(".hb[data-key]"); if (!row) return;
+      onPress(el, ".hb[data-key]", row => {
         if (row !== hover) { hover = row; emphasizeBreakdown(kind, row.dataset.key); }
         map.fitEmphasis();
       });
