@@ -133,7 +133,8 @@ const Power = (() => {
     const fuel = (g.FuelInventory || []).filter(f => f.Amount > 0 && energy(f.Name));
     if (!fuel.length) return "nofuel";
     const water = waterPct(g);
-    if (water != null && water < 10) return "nowater";
+    // Nuclear (and coal) need enough water in-tank to start a burn — ~20% / 10 m³ of a 50 m³ tank
+    if (water != null && water < 20) return "nowater";
     return (g.DynamicProdCapacity || 0) > 0 ? "idle" : "lowfuel";
   }
   let fuelOf = g => null;   // Production.fuelPicker over the last getGenerators answer
