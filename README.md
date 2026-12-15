@@ -6,7 +6,7 @@ A live web dashboard for a Satisfactory world: how the factory is doing at a gla
 
 ## Requirements
 - Satisfactory 1.2 with the **Ficsit Remote Monitoring** mod, with its web server started (`/frm http start` in game chat, or its autostart setting turned on).
-- Python 3.9+ (standard library only; [Pillow](https://pypi.org/project/pillow/) is optional, for resizing pictures).
+- Windows (64-bit) or Linux (x64 or ARM64) for the ready-made download; anything Go runs on when built from source. Nothing else to install.
 - **FRM 1.5.4 or newer** for everything this dashboard shows. Older builds still work, with less: vehicles have no routes or next stops and stay frozen whenever no player is nearby; power poles, wall outlets and towers are missing from the maps (power lines and switches still show); fluid buffers are missing, storage slots used are estimated from stack sizes and the Dimensional Depot shows amounts without limits; belt / lift / pipe networks are worked out from positions (some lines through conveyor lifts come out split), and the Sink tab can't tell what feeds each sink.
 - **Head lift** and the Pipes tab's pumps need FRM [PR #320](https://github.com/porisius/FicsitRemoteMonitoring/pull/320) (pipe contents and flow, each pump's head lift, and which pipe ends are a building's fluid output — not released yet). Without it the Head lift tile says so and pumps aren't shown.
 - **FRM 1.5.5** (the next release) adds which machine recipes are unlocked, each generator's water level and where a player is looking. Until then the Production tab shows recipes without locked / unlocked, the water level is estimated from the water in the generator, and the maps show players' direction but not whether they're looking up or down.
@@ -18,57 +18,67 @@ A live web dashboard for a Satisfactory world: how the factory is doing at a gla
 2. Start its web server: type `/frm http start` in the game chat, or turn on its autostart setting so it starts with the world.
 3. Check it answers: open http://localhost:8080/getPower in a browser on the machine running the game. You should see JSON text. (8080 is FRM's default port; if FRM runs on another machine, use that machine's address.)
 
-### 2. Install Python
-Python 3.9 or newer. On Windows, get it from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH** in the installer, or run `winget install Python.Python.3.12`. Nothing else is needed: the monitor only uses Python's standard library. [Pillow](https://pypi.org/project/pillow/) (`pip install pillow`) is optional and makes the downloaded pictures smaller.
-
-### 3. Get the monitor
+### 2. Get the monitor
 Pick one:
-- **Download (simplest):** on the [Releases](https://github.com/KingOfPoptart/FicsitRemoteMonitoringFrontEnd/releases) page, download the latest release's **Source code (zip)** and extract it to a folder of its own, e.g. `C:\FICSIT Monitor`.
-- **git:** `git clone https://github.com/KingOfPoptart/FicsitRemoteMonitoringFrontEnd.git`
+- **Download (simplest):** on the [Releases](https://github.com/KingOfPoptart/FicsitRemoteMonitoringFrontEnd/releases) page, download the latest release's **ficsit-monitor-windows-amd64.zip** (Linux: `ficsit-monitor-linux-amd64.zip`, or `ficsit-monitor-linux-arm64.zip` for a Raspberry Pi or other ARM machine) and extract it to a folder of its own, e.g. `C:\FICSIT Monitor`. It holds the program (`ficsit-monitor.exe`, or `ficsit-monitor` on Linux) and the page's files. ("Source code (zip)" has no program in it.)
+- **git:** `git clone https://github.com/KingOfPoptart/FicsitRemoteMonitoringFrontEnd.git`, then build the program in that folder with [Go](https://go.dev/dl/) 1.24 or newer (on Windows: `winget install GoLang.Go`): `go build -o ficsit-monitor.exe .` (Linux: `go build -o ficsit-monitor .`). See [Running from source](#running-from-source).
 
 Both can update themselves later from the page (see [Updating](#updating)).
 
-### 4. Fetch the map and pictures (once)
+### 3. Fetch the map and pictures (once)
 The map image, vehicle pictures and icons are Coffee Stain's game art, so they aren't included. Open a terminal in the monitor's folder (in Explorer: right-click the folder → **Open in Terminal**) and run:
 ```sh
-python tools/fetch_assets.py --game-dir "<Satisfactory install folder>"
+.\ficsit-monitor.exe fetch-assets --game-dir "<Satisfactory install folder>"
 ```
-`--game-dir` is a Satisfactory or SatisfactoryDedicatedServer folder **with FRM installed** (the map image comes from FRM's files). For Steam: right-click Satisfactory → **Manage** → **Browse local files**, and copy that path. The pictures and icons come from the [Satisfactory wiki](https://satisfactory.wiki.gg), so this step needs internet.
+(Linux: `./ficsit-monitor fetch-assets --game-dir ...`.) `--game-dir` is a Satisfactory or SatisfactoryDedicatedServer folder **with FRM installed** (the map image comes from FRM's files). For Steam: right-click Satisfactory → **Manage** → **Browse local files**, and copy that path. The pictures and icons come from the [Satisfactory wiki](https://satisfactory.wiki.gg), so this step needs internet. `--skip-images` copies only the map.
 
-### 5. Run it
+### 4. Run it
+Double-click `ficsit-monitor.exe`, or run it in a terminal in its folder:
 ```sh
-python server.py
+.\ficsit-monitor.exe
 ```
-Then open http://localhost:8090. Leave the window open: closing it stops the monitor. The header shows **live** with a green light once it's talking to FRM.
+(Linux: `./ficsit-monitor`.) Then open http://localhost:8090. Leave the window open: closing it stops the monitor. The header shows **live** with a green light once it's talking to FRM.
 
 Options:
 - `--frm http://<host>:8080`, or set `FRM_URL`, if FRM runs on another machine.
-- `--host 0.0.0.0` to open the dashboard from other devices on your network (http://<this PC's address>:8090). Windows may ask to allow Python through the firewall: allow it on private networks.
+- `--host 0.0.0.0` to open the dashboard from other devices on your network (http://<this PC's address>:8090). Windows may ask to allow ficsit-monitor through the firewall: allow it on private networks.
 - `--port` to use a port other than 8090.
 - `--no-history` to not record power, production and sink history.
 - `--auto-update` to install new releases by itself (see [Updating](#updating)).
 - `--no-update-check` to never ask GitHub for new releases.
 
-To start it with Windows, make a shortcut in the Startup folder (Win+R → `shell:startup`) with the target `python "C:\FICSIT Monitor\server.py"` (your folder, plus any options) and **Start in** set to the monitor's folder.
+To start it with Windows, make a shortcut in the Startup folder (Win+R → `shell:startup`) with the target `"C:\FICSIT Monitor\ficsit-monitor.exe"` (your folder, plus any options, e.g. `--auto-update`) and **Start in** set to the monitor's folder. On Linux, start it from a systemd user service or your desktop's autostart, with the monitor's folder as the working directory.
 
-`items.json` (every item in the game, with fuel energy values) is included. To regenerate it after a game update, run `python tools/generate_items.py --game-dir "<Satisfactory install>"`.
+`items.json` (every item in the game, with fuel energy values) is included. To regenerate it after a game update, run `ficsit-monitor generate-items --game-dir "<Satisfactory install>"`.
 
 `js/caves.js` (the caves and their entrances) is included too, so you don't need to do anything for it. It's computed by `tools/caves` from the level files of an installed copy of the game: the rocks, the landscape and the holes in it are turned into a 3D grid, and a cave is covered air you can walk into. Nothing in it is taken from another map or website. To regenerate it after a game update (needs the [.NET 10 SDK](https://dotnet.microsoft.com/download), about 16 GB of free memory and an hour or two), run `dotnet run -c Release -- "<Satisfactory install>"` in `tools/caves`. It reads the game's files with [CUE4Parse](https://github.com/FabianFG/CUE4Parse) (Apache-2.0), which `dotnet` downloads.
 
+### Running from source
+The monitor is one Go program that uses only Go's standard library. With [Go](https://go.dev/dl/) 1.24 or newer, in a clone of this repo:
+```sh
+go run .                          # build and run it in one step; same options, e.g. go run . --port 8091 --frm http://192.168.1.5:8080
+go run . fetch-assets --game-dir "<Satisfactory install folder>"
+go build -o ficsit-monitor.exe .  # or build the program once (Linux: -o ficsit-monitor) and run that
+go test -short ./...              # quick tests; without -short it also runs the updater's end-to-end tests (a few minutes)
+```
+`go run .` serves the page from the folder you run it in. A clone built as `ficsit-monitor.exe` (or `ficsit-monitor`) in its own folder updates itself like a download does: the updater rebuilds the program with `go build`. Under `go run` it still fast-forwards to a release, and the next `go run` picks the change up.
+
 ### Troubleshooting
 - **"offline: FRM not answering"**: FRM's web server isn't running, or isn't at the address the monitor uses. Check step 1, and `--frm` if FRM runs on another machine. While the game server is down, the dashboard shows the last state it saw ("offline since …").
-- **Question marks instead of icons**: those pictures haven't been downloaded, or the wiki has none. Run step 4 again: updates can add new ones.
-- **No map background**: run step 4 (look for `map.avif` in the monitor's folder).
-- **`python` isn't recognised**: Python isn't on PATH. Reinstall it with **Add python.exe to PATH** ticked, or use `py server.py`.
+- **Question marks instead of icons**: those pictures haven't been downloaded, or the wiki has none. Run step 3 again: updates can add new ones.
+- **No map background**: run step 3 (look for `map.avif` in the monitor's folder).
+- **Windows says it protected your PC** (SmartScreen) the first time you run the program: the program isn't signed. Click **More info** → **Run anyway**, or build it yourself from source.
 - **Port 8090 already in use**: another copy is already running, or use `--port 8091`.
 
 ## Updating
-`server.py` checks this repo's [releases](https://github.com/KingOfPoptart/FicsitRemoteMonitoringFrontEnd/releases) a few seconds after it starts and then every 6 hours. When there's a newer one, an **Update to vX** button shows next to Reset layout (hover it for what's new). Click it on the computer running the monitor: it installs the release, restarts itself (a few seconds) and the page reloads. Pages opened from other devices show that a release is out but can't install it. With `--auto-update` it installs releases without asking; open pages then offer a reload.
-- A `git clone` updates with `git pull`-style fast-forward to the release tag. It's left alone (the button says why) when it has uncommitted changes, commits of its own, or is on a branch other than `main`.
-- A copy downloaded as a zip downloads the release zip and copies it over the folder. Files the repo doesn't ship (`history.json`, `laststate.json.gz`, `map.avif`, `img/`) are never touched.
+The monitor checks this repo's [releases](https://github.com/KingOfPoptart/FicsitRemoteMonitoringFrontEnd/releases) a few seconds after it starts and then every 6 hours. When there's a newer one, an **Update to vX** button shows next to Reset layout (hover it for what's new). Click it on the computer running the monitor: it installs the release, restarts itself (a few seconds) and the page reloads. Pages opened from other devices show that a release is out but can't install it. With `--auto-update` it installs releases without asking; open pages then offer a reload.
+- A downloaded copy downloads the release's zip for its system (`ficsit-monitor-<os>-<arch>.zip`) and copies it over the folder, program included (the running program is moved aside and deleted at the next start). Files the release doesn't ship (`history.json`, `laststate.json.gz`, `map.avif`, `img/`) are never touched. A release is only offered once its downloads are built, a few minutes after it's published.
+- A `git clone` updates with a `git pull`-style fast-forward to the release tag, then rebuilds the program with `go build`, so it needs Go. It's left alone (the button says why) when it has uncommitted changes, commits of its own, is on a branch other than `main`, or Go isn't installed.
 - If the new version doesn't start, the update is undone and the old one keeps running; the button says "Update failed" with the reason.
-- If GitHub can't be reached, the check only prints a line in the server window and tries again in an hour. The dashboard isn't affected.
+- If GitHub can't be reached, the check only prints a line in the window and tries again in an hour. The dashboard isn't affected.
 - Only published releases count; drafts, pre-releases and commits pushed without a release are never offered.
+
+**From the Python version (1.x) to 2.0.** Versions before 2.0 were a Python script, `server.py`. They update to 2.0 by themselves like any other release (the button, or `--auto-update`). Their updater installs 2.0 and starts `python server.py` again, which in 2.0 is only a small launcher: it downloads the program for this system (a git clone builds it with Go instead) and starts it. Once the program runs, it deletes the Python files it doesn't need (`updater.py`, `tools/*.py`, `tests/`, `__pycache__`). On Windows it also changes the shortcuts in the Start menu (Startup included) and on the desktop that ran `server.py`, so they start `ficsit-monitor.exe` with the same options, and then deletes `server.py` too. Python isn't needed after that. On Linux, change whatever starts `python server.py` (a service, a script) so it starts `./ficsit-monitor` instead, then delete `server.py`. A git clone keeps `server.py`, because the repo keeps it for copies still on 1.x.
 
 ## Maps
 
@@ -135,17 +145,17 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - Totals: pipes and junctions, pumps and valves (how many are pumping, their power), head lift problems, unconnected ends, m³ stored across buffers, and full buffers.
 - **Pipe networks table**: the fluid in each, what it feeds, what it connects, length, pieces, tiers, bottleneck, open ends and head lift. **Fluid buffers table**: contents, how full, fill / drain rate and the pipes into it.
 - Under the tables: pipe pieces by tier, and every **pump** with its head-lift gauge (how high it's pushing now, against its design) and flow — click one to find it on the map.
-- **Head lift**: liquids only climb so high above whatever pushes them — a pump (Mk.1 20 m, Mk.2 50 m), an extractor or machine output (10 m) or a fluid buffer (8 / 12 m); a little past that the flow drops, a few metres more and it stops. Head lift only passes through completely filled pipes, and a fluid buffer counts as one: a pump's push carries through a buffer once it's full; while it fills, past it only the buffer's own head lift counts, in proportion to how full it is. `server.py` splits the pipes at pumps and filling buffers into runs, finds what pushes each run and how high that reaches, and flags pipe pieces above it: a little over = **near limit** (yellow), past the point where flow stops = **too high** (red). The live contents of those pipes then say how sure that is (they stay empty while the rest of the run has fluid = almost certainly head lift; full anyway = not flagged). Flagged pipes are drawn dashed red / yellow with a ⚠ at the highest point (popup: what pushes it, from what height, how far over); the tile and the Head lift column list them, and the Overview shows them under what needs attention. Gases need no head lift and are skipped.
+- **Head lift**: liquids only climb so high above whatever pushes them — a pump (Mk.1 20 m, Mk.2 50 m), an extractor or machine output (10 m) or a fluid buffer (8 / 12 m); a little past that the flow drops, a few metres more and it stops. Head lift only passes through completely filled pipes, and a fluid buffer counts as one: a pump's push carries through a buffer once it's full; while it fills, past it only the buffer's own head lift counts, in proportion to how full it is. The monitor splits the pipes at pumps and filling buffers into runs, finds what pushes each run and how high that reaches, and flags pipe pieces above it: a little over = **near limit** (yellow), past the point where flow stops = **too high** (red). The live contents of those pipes then say how sure that is (they stay empty while the rest of the run has fluid = almost certainly head lift; full anyway = not flagged). Flagged pipes are drawn dashed red / yellow with a ⚠ at the highest point (popup: what pushes it, from what height, how far over); the tile and the Head lift column list them, and the Overview shows them under what needs attention. Gases need no head lift and are skipped.
 - Hover a belt, pipe, lift, pump or storage on any map to see it; the maps have one layer per kind of storage building.
-- `server.py` works the networks out by following what each belt, lift and pipe end is plugged into (FRM's `ConnectedTo0` / `ConnectedTo1`), through splitters/mergers, junctions/pumps/valves and floor holes. With an FRM build that doesn't report those, it falls back to geometry (ends that meet, each lift joined to the nearest belt end at its height). A network counts as production or power if it reaches a machine or a generator. It doesn't know what's on a belt or how full it is.
+- The monitor works the networks out by following what each belt, lift and pipe end is plugged into (FRM's `ConnectedTo0` / `ConnectedTo1`), through splitters/mergers, junctions/pumps/valves and floor holes. With an FRM build that doesn't report those, it falls back to geometry (ends that meet, each lift joined to the nearest belt end at its height). A network counts as production or power if it reaches a machine or a generator. It doesn't know what's on a belt or how full it is.
 
 ### Sink
 ![Sink](docs/screenshots/sink.png)
 - FICSIT Coupon income: points per minute in the last minute and over 10 minutes (the in-game sink graph's numbers), time until the next coupon and how far along it is, coupons waiting to be printed, total points and DNA points.
-- **Points per minute** over 10 minutes to 24 hours, from `server.py`'s own record of the sink's running total.
+- **Points per minute** over 10 minutes to 24 hours, from the monitor's own record of the sink's running total.
 - **What's being sunk**: every item reaching an AWESOME Sink, how fast it's made, its points, points per minute and share, and the machines and recipes making it.
 - **Sinks**: each sink named after what feeds it most, the items it gets, belts into it, storage or stations it's fed from, belts that start at nothing, and power. Click one (in the table or on the map) to see only its items and ring the machines feeding it.
-- `server.py` follows the belts back from each sink (through splitters, mergers, lifts and floor holes) to the machines, storage and stations they start at; this needs FRM's `ConnectedTo0` / `ConnectedTo1` fields. Belts don't report their flow, so an item's points per minute is what its machines make: where a splitter on the way sends some of it elsewhere it's marked ≤, and the tab shows it beside what the sinks actually take in.
+- The monitor follows the belts back from each sink (through splitters, mergers, lifts and floor holes) to the machines, storage and stations they start at; this needs FRM's `ConnectedTo0` / `ConnectedTo1` fields. Belts don't report their flow, so an item's points per minute is what its machines make: where a splitter on the way sends some of it elsewhere it's marked ≤, and the tab shows it beside what the sinks actually take in.
 
 ### Progression
 ![Progression](docs/screenshots/progression.png)
@@ -164,16 +174,17 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - Every panel has a **full-screen** button (Esc to close). Table columns can be resized (double-click an edge to fit) and sorted.
 - In a window at least 1200 pixels wide each tab fits one screen, with the map on the right; in narrower ones and on phones the panels stack and the map comes last.
 - **Resize anything** (wide windows, mouse or touch): drag the gap between two panels to give one more room, and drag the map's left edge to make it wider (one width for every tab). Pull a gap further and the panels after it squeeze down to their titles one by one; pull back and they open again in reverse. The top tiles resize sideways. Double-click a gap to put that group back, or use **Reset layout** under the clock in the header for everything. Sizes are remembered in your browser.
-- `server.py` records power (battery charge and capacity included), production and sink points history (every 5 s / 15 s, 24 hours kept, saved to `history.json`), so charts have data from before the page was opened. It works out the belt and pipe networks every minute while a page shows them (every 5 minutes for a page in the background, not at all when nobody is looking).
+- The monitor records power (battery charge and capacity included), production and sink points history (every 5 s / 15 s, 24 hours kept, saved to `history.json`), so charts have data from before the page was opened. It works out the belt and pipe networks every minute while a page shows them (every 5 minutes for a page in the background, not at all when nobody is looking).
 
 ## Notes
-- The map image, vehicle pictures and icons aren't included because they're Coffee Stain's game art. `fetch_assets.py` gets them on your own machine.
-- `server.py` serves the page and passes API calls through to FRM, so the browser never has to deal with cross-origin (CORS) restrictions.
-- **When the game server goes down** (shut down, restarting, a save loading), the dashboard keeps showing the last state it reported, and the header says "offline since …" with a red light instead of "live" (the light flashes red as the server goes down and green when it comes back). The Overview lists it first under Needs attention; click that to flash the light. `server.py` keeps FRM's last answer to every request and saves them to `laststate.json.gz` every few minutes and the moment FRM stops answering, so this also works after `server.py` itself restarts. It goes live again by itself once the server is back. History charts show a gap for the time it was down.
+- The map image, vehicle pictures and icons aren't included because they're Coffee Stain's game art. `ficsit-monitor fetch-assets` gets them on your own machine.
+- The monitor serves the page and passes API calls through to FRM, so the browser never has to deal with cross-origin (CORS) restrictions.
+- **When the game server goes down** (shut down, restarting, a save loading), the dashboard keeps showing the last state it reported, and the header says "offline since …" with a red light instead of "live" (the light flashes red as the server goes down and green when it comes back). The Overview lists it first under Needs attention; click that to flash the light. The monitor keeps FRM's last answer to every request and saves them to `laststate.json.gz` every few minutes and the moment FRM stops answering, so this also works after the monitor itself restarts. It goes live again by itself once the server is back. History charts show a gap for the time it was down.
 - **Load on the game server**: FRM answers most calls on the game thread, so the dashboard tries to ask little:
   - each tab polls only what it shows, and maps fetch shared data (players, power network, storage, belts and pipes) only while a tab showing them is open;
   - a page in the background (another browser tab, a minimised window) polls at most once a minute and catches up when it's shown again;
-  - `server.py` caches replies (1 s; 4 s for the big ones), so several open pages and the history recorder share requests, and the Overview reuses the recorder's machine snapshot.
+  - the monitor caches replies (1 s; 4 s for the big ones), so several open pages and the history recorder share requests, and the Overview reuses the recorder's machine snapshot.
   With one page open this costs FRM about 2–3 s of work a minute; the biggest single request (`getBelts`, a few hundred ms on a large factory) runs once a minute only while belts and pipes are on screen.
-- **Making a release**: push to `main`, then publish a GitHub release with a new tag (`vMAJOR.MINOR.PATCH`) on that commit; its description is what the Update button shows. `VERSION` is filled in with the commit by GitHub when it builds the release zip (`.gitattributes` export-subst), which is how zip copies know their version. `python tests/test_update.py` tests the updater end to end against a fake GitHub (about 30 s).
-- Code: `index.html` (page and shared setup), `js/poll.js` (polling), `js/update.js` + `updater.py` (updates), `js/charts.js` (charts, tables, dropdowns), `js/map.js` (the shared map), `js/caves.js` (generated cave data, see `tools/caves`), `js/resize.js` (resizable panels), and one file per other tab.
+- Replies to the browser are gzip-compressed (FRM's biggest answers shrink about 4×), each one compressed once however many pages ask for it.
+- **Making a release**: push to `main`, then publish a GitHub release with a new tag (`vMAJOR.MINOR.PATCH`) on that commit; its description is what the Update button shows. Publishing it starts the **release** GitHub Action (`.github/workflows/release.yml`). It runs the tests, builds the program for Windows (x64) and Linux (x64, ARM64), and attaches `ficsit-monitor-<os>-<arch>.zip` to the release: the release's files plus the program, with `VERSION` filled in with the commit (`git archive` and `.gitattributes` export-subst), which is how downloaded copies know their version. Installed copies are offered the release once the download for their system is there. To rebuild a release's downloads, run the Action by hand (Actions → release → Run workflow) with its tag. `go test -run TestUpdate -v ./...` tests the updater end to end against a fake GitHub, including the move from the last Python version (a few minutes).
+- Code: `main.go` (options, start-up), `httpserver.go` (the page, the FRM pass-through, gzip), `frm.go` (FRM requests, caching, the last state kept for when FRM is down), `history.go` (history recording), `production.go`, `logistics.go` (belt and pipe networks, head lift), `sinks.go` (sink feeds, hypertubes), `updater.go` and `shortcuts_*.go` (updates), `assets.go` (`fetch-assets`, `generate-items`), `server.py` (only the launcher for copies moving from the Python version). The page: `index.html` (page and shared setup), `js/poll.js` (polling), `js/update.js` (the update button), `js/charts.js` (charts, tables, dropdowns), `js/map.js` (the shared map), `js/caves.js` (generated cave data, see `tools/caves`), `js/resize.js` (resizable panels), and one file per other tab.
