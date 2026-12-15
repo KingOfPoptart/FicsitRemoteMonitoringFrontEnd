@@ -22,3 +22,10 @@ laststate.json.tmp
 .update-tag
 .update-backup/
 *.update-tmp
+
+# the Go program (built with `go build`, or from a release download) and what an update moves aside
+/ficsit-monitor
+/ficsit-monitor.exe
+/ficsit-monitor.old*
+/ficsit-monitor.exe.old*
+/dist/

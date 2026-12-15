@@ -1,0 +1,54 @@
+# Builds the program for each system when a release is published, and attaches the downloads to the release:
+#   ficsit-monitor-<os>-<arch>.zip = the release's files (VERSION filled in) + the program, in a folder of that name.
+# The updater in installed copies looks for the download for its system, so a release counts as available to them only
+# once this has finished.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (e.g. v2.0.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test -short ./...
+
+      - name: Build
+        run: |
+          set -eu
+          mkdir -p dist
+          for target in windows/amd64 linux/amd64 linux/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            name=ficsit-monitor-$os-$arch
+            exe=ficsit-monitor; [ "$os" = windows ] && exe=ficsit-monitor.exe
+            rm -rf "build/$name"; mkdir -p "build/$name"
+            git archive "$TAG" | tar -x -C "build/$name"   # the release's files, VERSION filled in
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "build/$name/$exe" .
+            (cd build && zip -qr -X "../dist/$name.zip" "$name")
+            echo "built dist/$name.zip"
+          done
+
+      - name: Attach to the release
+        run: gh release upload "$TAG" dist/*.zip --clobber
