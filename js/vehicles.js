@@ -25,8 +25,8 @@ const Vehicles = (() => {
   const STATUS_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
   // station squares use colors no vehicle status uses
   // map palette: green/yellow/orange/blue/red are status (machines, vehicles); each other system has one hue —
-  // roads white (truck stations white squares on them), cart paths tan, rail + train stations lavender, drones pink
-  const STATION_COLOR = { truck: "#f4f4f4", train: "#c39cf7", drone: "#f06292" };
+  // roads white (truck stations white squares on them), cart paths tan, rail + train stations lavender, drones mint
+  const STATION_COLOR = { truck: "#f4f4f4", train: "#c39cf7", drone: "#86efac" };
   const PATH_COLOR = { vehicle: "rgba(240,244,250,.85)", cart: "#d8b48a" };
 
   // ---- state ----------------------------------------------------------------
@@ -797,10 +797,10 @@ const Vehicles = (() => {
     { key: "vehPaths", group: "Transport", label: "Vehicle paths", swatch: "background:#f0f4fa", count: () => paths.filter(p => !p.cart).length },
     { key: "cartPaths", group: "Transport", label: "Cart paths", swatch: "background:#d8b48a", count: () => paths.filter(p => p.cart).length },
     { key: "rails", group: "Transport", label: "Train tracks", swatch: "background:#c39cf7", count: () => rails.length },
-    { key: "droneRoutes", group: "Transport", label: "Drone routes", swatch: "background:repeating-linear-gradient(90deg,#f06292 0 3px,transparent 3px 5px)", count: () => droneLinks().length },
+    { key: "droneRoutes", group: "Transport", label: "Drone routes", swatch: "background:repeating-linear-gradient(90deg,#86efac 0 3px,transparent 3px 5px)", count: () => droneLinks().length },
     { key: "truckStations", group: "Stations", label: "Truck stations", swatch: "background:#f4f4f4;width:9px;height:9px;border-radius:2px", count: () => truckStations.length },
     { key: "trainStations", group: "Stations", label: "Train stations", swatch: "background:#c39cf7;width:9px;height:9px;border-radius:2px", count: () => trainStations.length },
-    { key: "dronePorts", group: "Stations", label: "Drone ports", swatch: "background:#f06292;width:9px;height:9px;border-radius:2px", count: () => dronePorts.length },
+    { key: "dronePorts", group: "Stations", label: "Drone ports", swatch: "background:#86efac;width:9px;height:9px;border-radius:2px", count: () => dronePorts.length },
   ];
   let vmap, canvas, ctx, view;
   function initMap() {
@@ -1030,12 +1030,12 @@ const Vehicles = (() => {
       ctx.setLineDash([8 * k, 6 * k]);
       for (const l of droneLinks()) {
         if (isLink(l)) continue;
-        if (on("droneRoutes")) stroke(l, focus.drone ? "rgba(240,98,146,.2)" : "rgba(240,98,146,.75)", Math.max(1, w * k));
+        if (on("droneRoutes")) stroke(l, focus.drone ? "rgba(134,239,172,.2)" : "rgba(134,239,172,.75)", Math.max(1, w * k));
       }
       ctx.setLineDash([]);
       for (const l of droneLinks()) if (isLink(l)) {
         stroke(l, "rgba(13,16,19,.85)", Math.max(4, w + 4));
-        stroke(l, "#f06292", Math.max(2.5, w + 1));
+        stroke(l, "#86efac", Math.max(2.5, w + 1));
       }
     }
     ctx.font = "11px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
@@ -1043,7 +1043,7 @@ const Vehicles = (() => {
     // each station type is its own layer; label priority when names collide: train, then truck, then drone
     if (on("trainStations")) for (const s of trainStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.train, "#e2d4fb", fade);
     if (on("truckStations")) for (const s of truckStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.truck, "#ffffff", fade);
-    if (on("dronePorts")) for (const s of dronePorts) if (!skip(s)) drawStation(mv, s, STATION_COLOR.drone, "#f8c6d8", fade);
+    if (on("dronePorts")) for (const s of dronePorts) if (!skip(s)) drawStation(mv, s, STATION_COLOR.drone, "#c8f8da", fade);
   }
 
   // called by the shared map each frame, after it has drawn the map image
