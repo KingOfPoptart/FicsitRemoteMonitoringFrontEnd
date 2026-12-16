@@ -338,6 +338,13 @@
   .mv-note[hidden] { display: none; }
   .mv-note .b { margin-left: auto; height: 24px; padding: 0 10px; font-size: 12px; }
   .f-multi.mv-layers { width: auto; min-width: 130px; height: auto; padding: 5px 6px; }   /* as tall as the buttons around it */
+  .f-multi.mv-texture-btn { width: max-content; min-width: 0; height: auto; padding: 5px 6px; }
+  .mv-texture-menu { z-index: 40; min-width: 140px; }
+  .mv-texture-menu .pop-list { display: flex; flex-direction: column; gap: 2px; }
+  .mv-texture-menu button { display: block; width: 100%; text-align: left; background: none; border: none; border-radius: 5px;
+                            padding: 5px 8px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+  .mv-texture-menu button:hover { background: var(--accent-dim); }
+  .mv-texture-menu button.on { color: var(--accent); }
   .mv-menu { z-index: 40; min-width: 220px; }
   .mv-menu .mv-sw { width: 16px; display: inline-flex; justify-content: center; }
   .mv-menu .mv-sw i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }

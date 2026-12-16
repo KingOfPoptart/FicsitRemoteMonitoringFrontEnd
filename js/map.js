@@ -1,11 +1,12 @@
-// The world map used by every tab: the in-game map image, pan/zoom, toggleable layers, hover tooltips,
+// The world map used by every tab: map backgrounds, pan/zoom, toggleable layers, hover tooltips,
 // "locate" (fly to a point) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
 // anything else (vehicle paths, rails, moving markers) through the draw() hook. Uses the page's WORLD/IMG/worldToImg.
 "use strict";
 
 const MAP_TILE_URL = "/map-tiles";
 const MAP_TILE_CACHE = new Map();
-const MAP_TEXTURES = [{ v: "game", label: "Game map" }, { v: "terrain", label: "Terrain" }];
+const MAP_TEXTURES = [{ v: "calculator-game", label: "Default" }, { v: "interactive-game", label: "Contoured" },
+                      { v: "interactive-terrain", label: "Terrain" }, { v: "calculator-realistic", label: "Realistic" }];
 
 function mapTile(texture, z, x, y) {
   const url = `${MAP_TILE_URL}/${texture}/${z}/${y}/${x}.webp`;
@@ -925,8 +926,8 @@ function drawCaves(mv) {
 class MapView {
   static all = []; static pending = null; static last = null;
   static texture = (() => {
-    try { const saved = localStorage.getItem("ft.mapTexture"); return MAP_TEXTURES.some(t => t.v === saved) ? saved : "terrain"; }
-    catch { return "terrain"; }
+    try { const saved = localStorage.getItem("ft.mapTexture"); return MAP_TEXTURES.some(t => t.v === saved) ? saved : "calculator-game"; }
+    catch { return "calculator-game"; }
   })();
   static setTexture(texture) {
     if (!MAP_TEXTURES.some(t => t.v === texture) || texture === MapView.texture) return;
@@ -1054,7 +1055,7 @@ class MapView {
     for (const l of this.layers) { l.def = l.on ?? true; l.on = saved[l.key] ?? l.def; }   // def: this tab's starting state (the menu's Default button)
     this.dragging = false; this.mouseWorld = null;
     el.classList.add("mapview");
-    el.innerHTML = `<div class="mv-head"><div class="btns"></div><div class="btns right"><button class="b" data-act="fit">${esc(opts.fitLabel || "Fit")}</button><button class="b" data-act="world">Whole map</button><button class="b mv-pl" data-act="player" disabled></button><button class="b mv-ways" data-act="ways">Directions</button><button class="b mv-lgb" data-act="legend" title="Show / hide the legend (all maps)">Legend</button><div class="mv-texture"></div></div></div>
+    el.innerHTML = `<div class="mv-head"><div class="btns"></div><button class="b mv-lgb" data-act="legend" title="Show / hide the legend (all maps)">Legend</button><div class="btns right"><button class="b" data-act="fit">${esc(opts.fitLabel || "Fit")}</button><button class="b" data-act="world">Whole map</button><button class="b mv-pl" data-act="player" disabled></button><button class="b mv-ways" data-act="ways">Directions</button><div class="mv-texture"></div></div></div>
       <div class="mv-box"><canvas></canvas><div class="mv-top"><div class="mv-note" hidden></div><div class="mv-lg" hidden></div></div></div>`;
     this.btns = el.querySelector(".mv-head .btns");
     this.plBtn = el.querySelector(".mv-pl");
@@ -1066,7 +1067,13 @@ class MapView {
     this.plBtn.addEventListener("contextmenu", e => { e.preventDefault(); this.nextPlayer(-1); });   // right-click: previous player
     addEventListener("keydown", e => { if (e.key === "Escape" && this.following) this.stopFollow(); });
     this.playerButton();
-    this.textureEl = el.querySelector(".mv-texture"); this.renderTexture();
+    this.textureEl = el.querySelector(".mv-texture");
+    this.textureMenu = document.createElement("div"); this.textureMenu.className = "popover mv-texture-menu"; document.body.appendChild(this.textureMenu);
+    this.textureMenu.addEventListener("click", e => {
+      const t = e.target.closest("[data-texture]"); if (!t) return;
+      MapView.setTexture(t.dataset.texture); this.closeTextureMenu();
+    });
+    this.renderTexture();
     this.canvas = el.querySelector("canvas"); this.ctx = this.canvas.getContext("2d");
     this.view = { s: 0.1, ox: 0, oy: 0 };
     el.querySelector(".mv-head").addEventListener("click", e => {
@@ -1076,9 +1083,9 @@ class MapView {
       else if (b.dataset.act === "player") { this.nextPlayer(1); return; }
       else if (b.dataset.act === "ways") { MapView.toggleWays(); return; }
       else if (b.dataset.act === "legend") { MapView.toggleLegend(); return; }
-      else if (b.dataset.act === "layers") { this.menu.classList.contains("open") ? this.closeMenu() : this.openMenu(b); return; }
+      else if (b.dataset.act === "layers") { this.closeTextureMenu(); this.menu.classList.contains("open") ? this.closeMenu() : this.openMenu(b); return; }
+      else if (b.dataset.act === "texture") { this.closeMenu(); this.textureMenu.classList.contains("open") ? this.closeTextureMenu() : this.openTextureMenu(b); return; }
       else if (b.dataset.layer) this.setLayers({ [b.dataset.layer]: !this.isOn(b.dataset.layer) });
-      else if (b.dataset.g === "map-texture") { e.stopPropagation(); MapView.setTexture(b.dataset.v); return; }
       this.draw();
     });
     // layerMenu: the layers are checkboxes in a dropdown instead of a row of toggle buttons (same .popover look as filters)
@@ -1097,6 +1104,8 @@ class MapView {
       document.addEventListener("mousedown", e => { if (!this.menu.contains(e.target) && !e.target.closest(".mv-layers")) this.closeMenu(); });
       addEventListener("resize", () => this.closeMenu());
     }
+    document.addEventListener("mousedown", e => { if (!this.textureMenu.contains(e.target) && !e.target.closest(".mv-texture-btn")) this.closeTextureMenu(); });
+    addEventListener("resize", () => this.closeTextureMenu());
     new ResizeObserver(() => this.resize()).observe(this.canvas);
     // one pointer (mouse, pen or finger) drags the map, two fingers pinch it; a press that doesn't move is a click
     const down = new Map();   // the pointers that are down, where they are on the canvas
@@ -1427,9 +1436,22 @@ class MapView {
     return g.id != null ? this.find(g.id) || g : g;
   }
   renderTexture() {
-    setSeg(this.textureEl, segControl("map-texture", MAP_TEXTURES, o => o.v === MapView.texture));
-    this.textureEl.querySelector(".seg").setAttribute("aria-label", "Map texture");
+    const cur = MAP_TEXTURES.find(t => t.v === MapView.texture) || MAP_TEXTURES[0];
+    const html = `<button class="f-multi mv-texture-btn" data-act="texture" title="Map background">${esc(cur.label)}</button>`;
+    if (this.textureHtml !== html) { this.textureEl.innerHTML = html; this.textureHtml = html; }
+    if (this.textureMenu.classList.contains("open")) this.renderTextureMenu();
   }
+  renderTextureMenu() {
+    const html = `<div class="pop-list">${MAP_TEXTURES.map(t =>
+      `<button type="button" data-texture="${esc(t.v)}" class="${t.v === MapView.texture ? "on" : ""}">${esc(t.label)}</button>`).join("")}</div>`;
+    if (this.textureMenuHtml === html && this.textureMenu.childElementCount) return;
+    this.textureMenu.innerHTML = html; this.textureMenuHtml = html;
+  }
+  openTextureMenu(btn) {
+    this.renderTextureMenu(); this.textureMenu.classList.add("open");
+    placePopover(this.textureMenu, btn);
+  }
+  closeTextureMenu() { this.textureMenu?.classList.remove("open"); }
   renderButtons() {
     this.renderWays();
     this.renderLegend();
@@ -1796,17 +1818,27 @@ class MapView {
     const sw = Math.min(IMG - sx, r.width / v.s - Math.max(0, v.ox / v.s)), sh = Math.min(IMG - sy, r.height / v.s - Math.max(0, v.oy / v.s));
     if (sw > 0 && sh > 0) {
       ctx.imageSmoothingEnabled = v.s < 1;
-      const z = Math.max(1, Math.min(5, Math.round(Math.log2(32 * v.s))));
-      const count = 2 ** z, tileUnits = IMG / count;
-      const x0 = Math.floor(sx / tileUnits), y0 = Math.floor(sy / tileUnits);
-      const x1 = Math.min(count - 1, Math.floor((sx + sw) / tileUnits));
-      const y1 = Math.min(count - 1, Math.floor((sy + sh) / tileUnits));
+      const calculator = MapView.texture === "calculator-game" || MapView.texture === "calculator-realistic";
+      const level = Math.max(1, Math.min(5, Math.round(Math.log2(32 * v.s))));
+      const z = calculator ? Math.max(3, level + 1) : level;
+      const count = 2 ** (calculator ? z - 1 : z), tileUnits = IMG / count;
+      // Calculator tiles include padding around the same world bounds, and its west bound differs slightly.
+      const calcWest = -324698.832031, calcWidth = 425301.832031 - calcWest;
+      const xTileUnits = calculator ? tileUnits * calcWidth / (WORLD.x1 - WORLD.x0) : tileUnits;
+      const xOffset = calculator ? count / 8 + (WORLD.x0 - calcWest) / calcWidth * count : 0;
+      const yOffset = calculator ? count / 8 : 0;
+      const x0 = Math.floor(sx / xTileUnits + xOffset), y0 = Math.floor(sy / tileUnits + yOffset);
+      const x1 = Math.ceil((sx + sw) / xTileUnits + xOffset) - 1;
+      const y1 = Math.ceil((sy + sh) / tileUnits + yOffset) - 1;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(v.ox, v.oy, IMG * v.s, IMG * v.s); ctx.clip();
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
         const image = mapTile(MapView.texture, z, x, y);
         if (image.complete && image.naturalWidth) {
-          ctx.drawImage(image, v.ox + x * tileUnits * v.s, v.oy + y * tileUnits * v.s, tileUnits * v.s, tileUnits * v.s);
+          ctx.drawImage(image, v.ox + (x - xOffset) * xTileUnits * v.s, v.oy + (y - yOffset) * tileUnits * v.s, xTileUnits * v.s, tileUnits * v.s);
         }
       }
+      ctx.restore();
     }
     ctx.fillStyle = `rgba(10,12,16,${this.opts.dim ?? 0.45})`; ctx.fillRect(0, 0, r.width, r.height);
     const under = () => {   // lines and the tab's own drawing, under the markers
