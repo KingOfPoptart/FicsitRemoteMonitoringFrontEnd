@@ -108,6 +108,7 @@ func main() {
 	frmURL = strings.TrimRight(frmURL, "/")
 	parseBlocked(os.Getenv("FRM_BLOCK"))
 	loadItems()
+	loadWikiImages()
 	if _, err := os.Stat(filepath.Join(root, "map.avif")); err != nil {
 		log.Print(`note: map.avif missing - run "ficsit-monitor fetch-assets --game-dir <Satisfactory install>" for the map background`)
 	}

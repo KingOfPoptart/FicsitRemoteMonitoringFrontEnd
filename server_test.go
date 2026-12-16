@@ -493,3 +493,42 @@ func TestAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// A picture that wasn't downloaded redirects to the wiki when wiki-images.json has it, else gets the placeholder.
+func TestMissingImageRedirectsToWiki(t *testing.T) {
+	root = t.TempDir()
+	defer func() { root = ""; wikiImages = map[string]string{} }()
+	os.WriteFile(filepath.Join(root, "wiki-images.json"), []byte(`{"/img/icons/iron-plate.png": "https://satisfactory.wiki.gg/images/Iron_Plate.png"}`), 0o644)
+	loadWikiImages()
+	os.MkdirAll(filepath.Join(root, "img"), 0o755)
+	os.WriteFile(filepath.Join(root, "img", "truck.png"), []byte("png"), 0o644)
+	h := handler()
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	if w := get("/img/icons/iron-plate.png"); w.Code != 302 || w.Header().Get("Location") != "https://satisfactory.wiki.gg/images/Iron_Plate.png" {
+		t.Errorf("missing icon: %d %v", w.Code, w.Header())
+	}
+	if w := get("/img/truck.png"); w.Code != 200 || w.Body.String() != "png" { // a local file wins
+		t.Errorf("local picture: %d %s", w.Code, w.Body)
+	}
+	if w := get("/img/icons/not-on-the-wiki.png"); w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("unknown icon: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestWikiIndex(t *testing.T) {
+	images := map[string]string{"/img/truck.png": "Truck.png", "/img/icons/coal.png": "Coal.png", "/img/icons/gone.png": "Gone.png"}
+	got, err := wikiIndex(images, map[string]string{"Truck.png": "https://satisfactory.wiki.gg/images/Truck.png", "Coal.png": "https://satisfactory.wiki.gg/images/Coal.png"})
+	if err != nil || len(got) != 2 || got["/img/icons/coal.png"] != "https://satisfactory.wiki.gg/images/Coal.png" {
+		t.Fatalf("%v %v", got, err)
+	}
+	for _, bad := range []string{"http://satisfactory.wiki.gg/images/Truck.png", "https://evil.example/images/Truck.png",
+		"https://satisfactory.wiki.gg/wiki/Truck.png", "https://satisfactory.wiki.gg/images/T\nruck.png", "https://satisfactory.wiki.gg/images/Trück.png"} {
+		if _, err := wikiIndex(map[string]string{"/img/truck.png": "Truck.png"}, map[string]string{"Truck.png": bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

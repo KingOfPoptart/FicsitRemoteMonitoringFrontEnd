@@ -1,6 +1,7 @@
 # Game art fetched locally by tools/fetch_assets.py - not redistributed
 map.avif
 img/
+wiki-images.json
 
 __pycache__/
 tools/caves/bin/

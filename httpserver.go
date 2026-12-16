@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -24,6 +25,25 @@ var (
 )
 
 const iconFallback = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12" fill="#8993a4" fill-opacity=".12" stroke="#8993a4" stroke-width="1.5"/><text x="16" y="24" fill="#8993a4" font-family="Arial,sans-serif" font-size="23" font-weight="600" text-anchor="middle">?</text></svg>`
+
+// wikiImages: image path (/img/x.png, /img/icons/x.png) -> its satisfactory.wiki.gg URL, from wiki-images.json (written
+// by fetch-assets, even with --skip-images), so a picture that wasn't downloaded here redirects to the wiki instead of
+// showing the question mark.
+var wikiImages = map[string]string{}
+
+func loadWikiImages() {
+	raw, err := os.ReadFile(filepath.Join(root, "wiki-images.json"))
+	if err != nil {
+		log.Print(`note: wiki-images.json missing - run "ficsit-monitor fetch-assets" (or with --skip-images) so missing icons can redirect to the wiki`)
+		return
+	}
+	m := map[string]string{}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		log.Printf(`wiki-images.json couldn't be loaded (%v) - missing icons fall back to ?; run "ficsit-monitor fetch-assets" to rebuild it`, err)
+		return
+	}
+	wikiImages = m
+}
 
 func init() {
 	mime.AddExtensionType(".avif", "image/avif")
@@ -243,6 +263,14 @@ func serveFile(w http.ResponseWriter, r *http.Request, p string) {
 	full := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(p, "/")))
 	f, err := os.Open(full)
 	if err != nil {
+		if u := wikiImages[p]; u != "" && imgPath.MatchString(p) { // not fetched here: the wiki has it
+			h := w.Header()
+			h.Set("Location", u)
+			h.Set("Cache-Control", "max-age=86400")
+			h.Set("Content-Length", "0")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		if imgPath.MatchString(p) {
 			h := w.Header()
 			h.Set("Content-Type", "image/svg+xml")

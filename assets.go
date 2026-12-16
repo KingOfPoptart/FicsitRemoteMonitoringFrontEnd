@@ -4,6 +4,8 @@ package main
 //   - map.avif              the in-game map image, copied from your FRM install (FRM ships it in www/map/)
 //   - img/*.png             vehicle pictures, downloaded from the Satisfactory wiki (satisfactory.wiki.gg)
 //   - img/icons/<name>.png  item and building icons for the Production and Power tabs (also from the wiki)
+//   - wiki-images.json      each picture's wiki URL, so the server can redirect to the wiki for ones not downloaded
+//                           (written on every run, --skip-images included)
 // Pictures are shrunk on the way in (vehicles 96 px, icons 64 px).
 //
 // generate-items: items.json (every item in the game, solid or fluid) from the game's own data file
@@ -306,15 +308,104 @@ func iconFiles() (map[string]string, error) {
 	return icons, nil
 }
 
+// imageFiles: every picture the page asks for (/img/<vehicle>.png, /img/icons/<name>.png) -> its wiki file name
+func imageFiles() (map[string]string, error) {
+	images := map[string]string{}
+	for name, f := range vehicleImages {
+		images["/img/"+name+".png"] = f
+	}
+	icons, err := iconFiles()
+	if err != nil {
+		return nil, err
+	}
+	for name, f := range icons {
+		images["/img/icons/"+name] = f
+	}
+	return images, nil
+}
+
+// wikiIndex: image path -> wiki URL, for the files the wiki has. Every URL must be a plain https link into
+// satisfactory.wiki.gg/images/, since the server redirects browsers to it.
+func wikiIndex(images, urls map[string]string) (map[string]string, error) {
+	var missing []string
+	seen := map[string]bool{}
+	index := map[string]string{}
+	for p, f := range images {
+		u, ok := urls[f]
+		if !ok {
+			if !seen[f] {
+				missing = append(missing, f)
+				seen[f] = true
+			}
+			continue
+		}
+		pu, err := url.Parse(u)
+		bad := err != nil || pu.Scheme != "https" || pu.Host != "satisfactory.wiki.gg" || !strings.HasPrefix(pu.Path, "/images/")
+		for _, c := range u {
+			bad = bad || c < 32 || c >= 127
+		}
+		if bad {
+			return nil, fmt.Errorf("unexpected wiki image URL: %q", u)
+		}
+		index[p] = u
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		fmt.Println("Not on the wiki: " + strings.Join(missing, ", "))
+	}
+	return index, nil
+}
+
+// refreshWikiImages writes wiki-images.json (gitignored), which the server loads when it starts.
+func refreshWikiImages() error {
+	images, err := imageFiles()
+	if err != nil {
+		return err
+	}
+	set := map[string]bool{}
+	for _, f := range images {
+		set[f] = true
+	}
+	files := make([]string, 0, len(set))
+	for f := range set {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	urls, err := wikiURLs(files)
+	if err != nil {
+		return err
+	}
+	index, err := wikiIndex(images, urls)
+	if err != nil {
+		return err
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(index); err != nil { // map keys come out sorted
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root, "wiki-images.json"), b.Bytes(), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("wiki image index: %d URLs\n", len(index))
+	return nil
+}
+
 func fetchAssetsMain(args []string) int {
 	fs := flag.NewFlagSet("fetch-assets", flag.ExitOnError)
 	gameDir := fs.String("game-dir", "", "Satisfactory (or dedicated server) install folder with FRM installed")
-	skipImages := fs.Bool("skip-images", false, "only copy the map")
+	skipImages := fs.Bool("skip-images", false, "only copy the map (and refresh wiki-images.json)")
 	fs.Parse(args)
 	if *gameDir != "" {
 		copyMap(*gameDir)
 	} else {
 		fmt.Println("map.avif: skipped (pass --game-dir to copy it from your FRM install)")
+	}
+	if err := refreshWikiImages(); err != nil { // even with --skip-images: missing pictures then redirect to the wiki
+		fmt.Fprintln(os.Stderr, "wiki image index:", err)
+		return 1
 	}
 	if *skipImages {
 		return 0

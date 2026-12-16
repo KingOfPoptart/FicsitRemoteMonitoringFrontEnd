@@ -30,7 +30,7 @@ The map image, vehicle pictures and icons are Coffee Stain's game art, so they a
 ```sh
 .\ficsit-monitor.exe fetch-assets --game-dir "<Satisfactory install folder>"
 ```
-(Linux: `./ficsit-monitor fetch-assets --game-dir ...`.) `--game-dir` is a Satisfactory or SatisfactoryDedicatedServer folder **with FRM installed** (the map image comes from FRM's files). For Steam: right-click Satisfactory → **Manage** → **Browse local files**, and copy that path. The pictures and icons come from the [Satisfactory wiki](https://satisfactory.wiki.gg), so this step needs internet. `--skip-images` copies only the map.
+(Linux: `./ficsit-monitor fetch-assets --game-dir ...`.) `--game-dir` is a Satisfactory or SatisfactoryDedicatedServer folder **with FRM installed** (the map image comes from FRM's files). For Steam: right-click Satisfactory → **Manage** → **Browse local files**, and copy that path. The pictures and icons come from the [Satisfactory wiki](https://satisfactory.wiki.gg), so this step needs internet. `--skip-images` copies only the map. Every run also writes `wiki-images.json` (not checked in), each picture's wiki URL, so a picture that wasn't downloaded redirects to the wiki instead of showing a question mark; restart the monitor to load a new one.
 
 ### 4. Run it
 Double-click `ficsit-monitor.exe`, or run it in a terminal in its folder:
