@@ -5,9 +5,10 @@
 
 const MAP_TILE_URL = "/map-tiles";
 const MAP_TILE_CACHE = new Map();
+const MAP_TEXTURES = [{ v: "game", label: "Game map" }, { v: "terrain", label: "Terrain" }];
 
-function mapTile(z, x, y) {
-  const url = `${MAP_TILE_URL}/${z}/${y}/${x}.webp`;
+function mapTile(texture, z, x, y) {
+  const url = `${MAP_TILE_URL}/${texture}/${z}/${y}/${x}.webp`;
   let image = MAP_TILE_CACHE.get(url);
   if (!image) {
     image = new Image();
@@ -923,6 +924,16 @@ function drawCaves(mv) {
 
 class MapView {
   static all = []; static pending = null; static last = null;
+  static texture = (() => {
+    try { const saved = localStorage.getItem("ft.mapTexture"); return MAP_TEXTURES.some(t => t.v === saved) ? saved : "terrain"; }
+    catch { return "terrain"; }
+  })();
+  static setTexture(texture) {
+    if (!MAP_TEXTURES.some(t => t.v === texture) || texture === MapView.texture) return;
+    MapView.texture = texture;
+    try { localStorage.setItem("ft.mapTexture", texture); } catch {}
+    for (const m of MapView.all) { m.renderTexture(); m.draw(); }
+  }
   // the legend is on or off for every map at once (Legend button, saved)
   // the Directions button: over every player who's on, how to get to whatever the cursor is on (every map at once, saved)
   static waysOn = (() => { try { return localStorage.getItem("ft.ways") !== "0"; } catch { return true; } })();
@@ -1043,7 +1054,7 @@ class MapView {
     for (const l of this.layers) { l.def = l.on ?? true; l.on = saved[l.key] ?? l.def; }   // def: this tab's starting state (the menu's Default button)
     this.dragging = false; this.mouseWorld = null;
     el.classList.add("mapview");
-    el.innerHTML = `<div class="mv-head"><div class="btns"></div><div class="btns right"><button class="b" data-act="fit">${esc(opts.fitLabel || "Fit")}</button><button class="b" data-act="world">Whole map</button><button class="b mv-pl" data-act="player" disabled></button><button class="b mv-ways" data-act="ways">Directions</button><button class="b mv-lgb" data-act="legend" title="Show / hide the legend (all maps)">Legend</button></div></div>
+    el.innerHTML = `<div class="mv-head"><div class="btns"></div><div class="btns right"><button class="b" data-act="fit">${esc(opts.fitLabel || "Fit")}</button><button class="b" data-act="world">Whole map</button><button class="b mv-pl" data-act="player" disabled></button><button class="b mv-ways" data-act="ways">Directions</button><button class="b mv-lgb" data-act="legend" title="Show / hide the legend (all maps)">Legend</button><div class="mv-texture"></div></div></div>
       <div class="mv-box"><canvas></canvas><div class="mv-top"><div class="mv-note" hidden></div><div class="mv-lg" hidden></div></div></div>`;
     this.btns = el.querySelector(".mv-head .btns");
     this.plBtn = el.querySelector(".mv-pl");
@@ -1055,6 +1066,7 @@ class MapView {
     this.plBtn.addEventListener("contextmenu", e => { e.preventDefault(); this.nextPlayer(-1); });   // right-click: previous player
     addEventListener("keydown", e => { if (e.key === "Escape" && this.following) this.stopFollow(); });
     this.playerButton();
+    this.textureEl = el.querySelector(".mv-texture"); this.renderTexture();
     this.canvas = el.querySelector("canvas"); this.ctx = this.canvas.getContext("2d");
     this.view = { s: 0.1, ox: 0, oy: 0 };
     el.querySelector(".mv-head").addEventListener("click", e => {
@@ -1066,6 +1078,7 @@ class MapView {
       else if (b.dataset.act === "legend") { MapView.toggleLegend(); return; }
       else if (b.dataset.act === "layers") { this.menu.classList.contains("open") ? this.closeMenu() : this.openMenu(b); return; }
       else if (b.dataset.layer) this.setLayers({ [b.dataset.layer]: !this.isOn(b.dataset.layer) });
+      else if (b.dataset.g === "map-texture") { e.stopPropagation(); MapView.setTexture(b.dataset.v); return; }
       this.draw();
     });
     // layerMenu: the layers are checkboxes in a dropdown instead of a row of toggle buttons (same .popover look as filters)
@@ -1412,6 +1425,10 @@ class MapView {
   goalNow() {
     const g = this.goal; if (!g || !MapView.waysOn || !this.isOn("players")) return null;
     return g.id != null ? this.find(g.id) || g : g;
+  }
+  renderTexture() {
+    setSeg(this.textureEl, segControl("map-texture", MAP_TEXTURES, o => o.v === MapView.texture));
+    this.textureEl.querySelector(".seg").setAttribute("aria-label", "Map texture");
   }
   renderButtons() {
     this.renderWays();
@@ -1785,7 +1802,7 @@ class MapView {
       const x1 = Math.min(count - 1, Math.floor((sx + sw) / tileUnits));
       const y1 = Math.min(count - 1, Math.floor((sy + sh) / tileUnits));
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-        const image = mapTile(z, x, y);
+        const image = mapTile(MapView.texture, z, x, y);
         if (image.complete && image.naturalWidth) {
           ctx.drawImage(image, v.ox + x * tileUnits * v.s, v.oy + y * tileUnits * v.s, tileUnits * v.s, tileUnits * v.s);
         }
