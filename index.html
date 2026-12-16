@@ -735,7 +735,7 @@
 <script src="/js/map.js"></script>
 <script>
 "use strict";
-// World bounds of the 8192x8192 in-game map image, same as FRM's own map (Unreal cm).
+// World bounds of the map coordinate space used by the interactive-map tiles (Unreal cm).
 const WORLD = { x0: -324698.16796875, y0: -375000, x1: 425301.83203125, y1: 375000 };
 const IMG = 8192;
 
@@ -750,7 +750,6 @@ let fluidSet = new Set();
 let gameItems = [];
 const itemsReady = fetch("/items.json").then(r => r.json()).then(j => { gameItems = j; fluidSet = fluidNames(); }).catch(() => {});
 
-const mapImg = new Image(); mapImg.src = "/map.avif";
 function worldToImg(x, y) {
   return { x: (x - WORLD.x0) / (WORLD.x1 - WORLD.x0) * IMG, y: (y - WORLD.y0) / (WORLD.y1 - WORLD.y0) * IMG };
 }
