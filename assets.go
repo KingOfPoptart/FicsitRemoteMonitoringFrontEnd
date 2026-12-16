@@ -1,7 +1,8 @@
 package main
 
 // fetch-assets: the assets the monitor needs but that aren't checked in (game art isn't ours to redistribute):
-//   - map.avif              the in-game map image, copied from your FRM install (FRM ships it in www/map/)
+//   - map-tiles/            map background tile pyramids from Satisfactory Interactive Map and Satisfactory Calculator
+//                           (see maptiles.go; tiles not downloaded are loaded from their source by the browser instead)
 //   - img/*.png             vehicle pictures, downloaded from the Satisfactory wiki (satisfactory.wiki.gg)
 //   - img/icons/<name>.png  item and building icons for the Production and Power tabs (also from the wiki)
 //   - wiki-images.json      each picture's wiki URL, so the server can redirect to the wiki for ones not downloaded
@@ -22,8 +23,8 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
-	"io/fs"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,6 +33,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -116,32 +118,6 @@ func get(u string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: HTTP %d", u, resp.StatusCode)
 	}
 	return io.ReadAll(resp.Body)
-}
-
-func copyMap(gameDir string) {
-	var found string
-	filepath.WalkDir(filepath.Join(gameDir, "FactoryGame", "Mods"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || found != "" {
-			return nil
-		}
-		if !d.IsDir() && d.Name() == "map.avif" {
-			dir := filepath.ToSlash(filepath.Dir(p))
-			if strings.HasSuffix(dir, "/www/map") && strings.Contains(dir, "/FicsitRemoteMonitoring/") {
-				found = p
-				return fs.SkipAll
-			}
-		}
-		return nil
-	})
-	if found == "" {
-		fmt.Printf("map.avif: not found under %s (is FicsitRemoteMonitoring installed there?)\n", gameDir)
-		return
-	}
-	if err := copyFile(found, filepath.Join(root, "map.avif")); err != nil {
-		fmt.Printf("map.avif: %v\n", err)
-		return
-	}
-	fmt.Printf("map.avif: copied from %s\n", found)
 }
 
 // wikiURLs: wiki file name -> download URL (50 titles per API call)
@@ -308,6 +284,145 @@ func iconFiles() (map[string]string, error) {
 	return icons, nil
 }
 
+// ---- map tiles ---------------------------------------------------------------------------------------------------
+
+const tileAttempts, tileWorkers = 5, 4
+
+var retryableHTTP = map[int]bool{408: true, 425: true, 429: true, 500: true, 502: true, 503: true, 504: true}
+
+// readTile: a tile from its source, retried with backoff (or the server's Retry-After) on network errors, busy or
+// failing servers and anything that isn't a whole WebP.
+func readTile(u, label string) ([]byte, error) {
+	var lastErr error
+	for attempt := 1; attempt <= tileAttempts; attempt++ {
+		retryAfter := ""
+		req, _ := http.NewRequest("GET", u, nil)
+		req.Header.Set("User-Agent", assetUA)
+		resp, err := httpAssets.Do(req)
+		if err == nil {
+			data, rerr := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			switch {
+			case resp.StatusCode/100 != 2 && !retryableHTTP[resp.StatusCode]:
+				return nil, fmt.Errorf("could not download %s: HTTP %d", label, resp.StatusCode)
+			case resp.StatusCode/100 != 2:
+				err, retryAfter = fmt.Errorf("HTTP %d", resp.StatusCode), resp.Header.Get("Retry-After")
+			case rerr != nil:
+				err = rerr
+			case !validWebp(data):
+				err = fmt.Errorf("response failed validation")
+			default:
+				return data, nil
+			}
+		}
+		lastErr = err
+		if attempt == tileAttempts {
+			break
+		}
+		delay := min(30, float64(int(1)<<(attempt-1))) + rand.Float64()*0.5
+		if s, perr := strconv.ParseFloat(retryAfter, 64); perr == nil {
+			delay = min(60, max(0, s))
+		}
+		fmt.Printf("%s: %v; retrying in %.1fs (%d/%d)\n", label, err, delay, attempt+1, tileAttempts)
+		time.Sleep(time.Duration(delay * float64(time.Second)))
+	}
+	return nil, fmt.Errorf("could not download %s after %d attempts: %v", label, tileAttempts, lastErr)
+}
+
+func downloadMapTile(texture string, z, x, y int) error {
+	u := tileURL(texture, z, x, y)
+	if u == "" {
+		return fmt.Errorf("invalid map tile: %s/%d/%d/%d", texture, z, y, x)
+	}
+	out := mapTileFile(texture, z, x, y)
+	if validMapTile(out) {
+		return nil
+	}
+	data, err := readTile(u, fmt.Sprintf("%s map tile %d/%d/%d", texture, z, y, x))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(out+".tmp", data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(out+".tmp", out)
+}
+
+// fetchMapTiles downloads every background's tiles (zoom 1-6) to map-tiles/, picking up where an earlier run stopped.
+func fetchMapTiles() error {
+	type tile struct {
+		texture string
+		z, x, y int
+	}
+	var missing []tile
+	total, cached := 0, 0
+	for _, texture := range mapTextures {
+		for z := 1; z <= 6; z++ {
+			ylo, yhi := tileRange(texture, z, false)
+			xlo, xhi := tileRange(texture, z, true)
+			for y := ylo; y < yhi; y++ {
+				for x := xlo; x < xhi; x++ {
+					total++
+					if validMapTile(mapTileFile(texture, z, x, y)) {
+						cached++
+					} else {
+						missing = append(missing, tile{texture, z, x, y})
+					}
+				}
+			}
+		}
+	}
+	if len(missing) == 0 {
+		fmt.Printf("map tiles: %d/%d already downloaded\n", cached, total)
+		return nil
+	}
+	if cached > 0 {
+		fmt.Printf("map tiles: resuming with %d/%d already downloaded\n", cached, total)
+	}
+	jobs := make(chan tile)
+	var mu sync.Mutex
+	var firstErr error
+	done := 0
+	var wg sync.WaitGroup
+	for range tileWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for t := range jobs {
+				err := downloadMapTile(t.texture, t.z, t.x, t.y)
+				mu.Lock()
+				if err != nil && firstErr == nil {
+					firstErr = err
+				}
+				done++
+				if done%100 == 0 {
+					fmt.Printf("map tiles: %d/%d downloaded\n", cached+done, total)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, t := range missing {
+		mu.Lock()
+		failed := firstErr != nil
+		mu.Unlock()
+		if failed {
+			break
+		}
+		jobs <- t
+	}
+	close(jobs)
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	fmt.Printf("map tiles: %d/%d downloaded\n", cached+len(missing), total)
+	return nil
+}
+
 // imageFiles: every picture the page asks for (/img/<vehicle>.png, /img/icons/<name>.png) -> its wiki file name
 func imageFiles() (map[string]string, error) {
 	images := map[string]string{}
@@ -395,13 +510,14 @@ func refreshWikiImages() error {
 
 func fetchAssetsMain(args []string) int {
 	fs := flag.NewFlagSet("fetch-assets", flag.ExitOnError)
-	gameDir := fs.String("game-dir", "", "Satisfactory (or dedicated server) install folder with FRM installed")
-	skipImages := fs.Bool("skip-images", false, "only copy the map (and refresh wiki-images.json)")
+	skipMap := fs.Bool("skip-map", false, "skip downloading map tiles")
+	skipImages := fs.Bool("skip-images", false, "skip vehicle pictures and item/building icons (wiki-images.json is still refreshed)")
 	fs.Parse(args)
-	if *gameDir != "" {
-		copyMap(*gameDir)
-	} else {
-		fmt.Println("map.avif: skipped (pass --game-dir to copy it from your FRM install)")
+	if !*skipMap {
+		if err := fetchMapTiles(); err != nil {
+			fmt.Fprintln(os.Stderr, "map tiles:", err)
+			return 1
+		}
 	}
 	if err := refreshWikiImages(); err != nil { // even with --skip-images: missing pictures then redirect to the wiki
 		fmt.Fprintln(os.Stderr, "wiki image index:", err)

@@ -2,7 +2,7 @@
 // CORS issues, and records power/production history so the charts have data from before the page was opened.
 //
 //	ficsit-monitor [--port 8090] [--host 127.0.0.1] [--frm http://localhost:8080] [--no-history] [--auto-update] [--no-update-check]
-//	ficsit-monitor fetch-assets --game-dir <Satisfactory install>    (map image, vehicle pictures and icons; once)
+//	ficsit-monitor fetch-assets [--skip-map] [--skip-images]         (map tiles, vehicle pictures and icons; once)
 //	ficsit-monitor generate-items --game-dir <Satisfactory install>  (items.json, after a game update)
 //
 //	/api/<endpoint>           -> <FRM URL>/<endpoint>   (responses cached 1 s, big ones 4 s, so several open pages don't multiply FRM load)
@@ -87,7 +87,7 @@ func main() {
 	fs := flag.NewFlagSet("ficsit-monitor", flag.ExitOnError)
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "FICSIT monitor - a live dashboard for a Satisfactory world (Ficsit Remote Monitoring)\n\n"+
-			"  ficsit-monitor [options]\n  ficsit-monitor fetch-assets --game-dir <Satisfactory install>\n"+
+			"  ficsit-monitor [options]\n  ficsit-monitor fetch-assets [--skip-map] [--skip-images]\n"+
 			"  ficsit-monitor generate-items --game-dir <Satisfactory install>\n\noptions:\n")
 		fs.PrintDefaults()
 	}
@@ -109,9 +109,6 @@ func main() {
 	parseBlocked(os.Getenv("FRM_BLOCK"))
 	loadItems()
 	loadWikiImages()
-	if _, err := os.Stat(filepath.Join(root, "map.avif")); err != nil {
-		log.Print(`note: map.avif missing - run "ficsit-monitor fetch-assets --game-dir <Satisfactory install>" for the map background`)
-	}
 	lastLoad()
 	go lastSaver()
 	go lastSnapshot()

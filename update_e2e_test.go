@@ -769,7 +769,8 @@ func testGitUpToDate(t *testing.T, w *world) {
 
 func testGitUpdateFlow(t *testing.T, w *world) {
 	c := w.gitCopy("git-main", "v1.0")
-	os.WriteFile(filepath.Join(c, "map.avif"), []byte("game art"), 0o644) // files the repo doesn't ship
+	os.MkdirAll(filepath.Join(c, "map-tiles", "1", "0"), 0o755) // files the repo doesn't ship
+	os.WriteFile(filepath.Join(c, "map-tiles", "1", "0", "0.webp"), []byte("map tile"), 0o644)
 	os.MkdirAll(filepath.Join(c, "img"), 0o755)
 	os.WriteFile(filepath.Join(c, "img", "x.png"), []byte("icon"), 0o644)
 	os.WriteFile(filepath.Join(c, "history.json"), []byte(`{"session": null, "power": [], "prod": [], "sink": []}`), 0o644)
@@ -815,7 +816,7 @@ func testGitUpdateFlow(t *testing.T, w *world) {
 	check(t, strings.TrimSpace(readFile(t, filepath.Join(c, "release.txt"))) == "v1.1" && fileExists(filepath.Join(c, "js", "added.js")), "files not updated")
 	check(t, tgit(t, c, "rev-parse", "HEAD") == tgit(t, w.up, "rev-parse", "v1.1^{commit}"), "HEAD isn't v1.1")
 	check(t, tgit(t, c, "symbolic-ref", "--short", "HEAD") == "main", "not on main")
-	check(t, readFile(t, filepath.Join(c, "map.avif")) == "game art" && readFile(t, filepath.Join(c, "img", "x.png")) == "icon", "unshipped files touched")
+	check(t, readFile(t, filepath.Join(c, "map-tiles", "1", "0", "0.webp")) == "map tile" && readFile(t, filepath.Join(c, "img", "x.png")) == "icon", "unshipped files touched")
 	check(t, readFile(t, filepath.Join(c, "scratch.txt")) == "mine", "untracked file touched")
 	check(t, fileExists(filepath.Join(c, "laststate.json.gz")), "state wasn't saved before the restart")
 	check(t, tgit(t, c, "status", "--porcelain", "--untracked-files=no") == "", "copy not clean after the update")
@@ -917,13 +918,14 @@ func testGitBrokenRelease(t *testing.T, w *world) {
 func testZipAutoUpdate(t *testing.T, w *world) {
 	c := w.zipCopy("zip-auto", "v1.0")
 	check(t, strings.TrimSpace(readFile(t, filepath.Join(c, "VERSION"))) == tgit(t, w.up, "rev-parse", "v1.0^{commit}"), "export-subst didn't fill VERSION")
-	os.WriteFile(filepath.Join(c, "map.avif"), []byte("game art"), 0o644)
+	os.MkdirAll(filepath.Join(c, "map-tiles", "1", "0"), 0o755)
+	os.WriteFile(filepath.Join(c, "map-tiles", "1", "0", "0.webp"), []byte("map tile"), 0o644)
 	os.WriteFile(filepath.Join(c, "history.json"), []byte(`{"session": null, "power": [], "prod": [], "sink": []}`), 0o644)
 	s := w.serve(c, []string{"--auto-update"}, "127.0.0.1", 1, "")
 	st := waitUpdated(t, s, s.mustStatus().Boot, "v1.1") // nobody clicked anything
 	check(t, st.Mode == "zip" && st.Auto && !st.Available, "%+v", st)
 	check(t, strings.TrimSpace(readFile(t, filepath.Join(c, "release.txt"))) == "v1.1" && fileExists(filepath.Join(c, "js", "added.js")), "files not updated")
-	check(t, readFile(t, filepath.Join(c, "map.avif")) == "game art", "map.avif touched")
+	check(t, readFile(t, filepath.Join(c, "map-tiles", "1", "0", "0.webp")) == "map tile", "map tiles touched")
 	check(t, fileExists(filepath.Join(c, ".update-files")) && fileExists(filepath.Join(c, "docs", "old-note.txt")), "manifest / old note")
 	check(t, strings.Contains(s.output(), "auto-updating"), "no auto-updating line")
 }

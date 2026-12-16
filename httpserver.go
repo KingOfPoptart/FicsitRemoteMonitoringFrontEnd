@@ -46,7 +46,7 @@ func loadWikiImages() {
 }
 
 func init() {
-	mime.AddExtensionType(".avif", "image/avif")
+	mime.AddExtensionType(".webp", "image/webp")
 	mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
 	mime.AddExtensionType(".json", "application/json")
 }
@@ -128,7 +128,9 @@ func route(w http.ResponseWriter, r *http.Request) {
 		}
 	case p == "/update/status":
 		sendValue(w, r, upd.status(isLocal(r)))
-	case p == "/" || p == "/index.html" || p == "/items.json" || p == "/map.avif" || jsPath.MatchString(p) || imgPath.MatchString(p):
+	case strings.HasPrefix(p, "/map-tiles/"):
+		serveMapTile(w, r, p)
+	case p == "/" || p == "/index.html" || p == "/items.json" || jsPath.MatchString(p) || imgPath.MatchString(p):
 		serveFile(w, r, p)
 	default:
 		sendError(w, http.StatusNotFound)
@@ -292,7 +294,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	h := w.Header()
-	if strings.HasPrefix(p, "/map.avif") || strings.HasPrefix(p, "/img/") {
+	if strings.HasPrefix(p, "/map-tiles/") || strings.HasPrefix(p, "/img/") {
 		h.Set("Cache-Control", "max-age=86400")
 	} else { // page, scripts, items.json: always revalidate so edits show up
 		h.Set("Cache-Control", "no-cache")

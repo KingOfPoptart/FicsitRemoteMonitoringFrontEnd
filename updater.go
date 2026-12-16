@@ -11,7 +11,7 @@ package main
 //     over this folder, the program included. VERSION says which commit it is. .update-files lists the files the last
 //     update wrote, so the next one can remove files a release dropped.
 //
-// Files the repo doesn't ship (history.json, laststate.json.gz, map.avif, img/) are never touched.
+// Files the repo doesn't ship (history.json, laststate.json.gz, map-tiles/, img/) are never touched.
 //
 // After updating, the server saves its state, starts the new version and exits. If the new version doesn't answer
 // within restartWait, the update is undone and the old server carries on.
