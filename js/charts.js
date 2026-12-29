@@ -94,23 +94,25 @@ for (const t of ["click", "wheel"]) addEventListener(t, () => still(true), { cap
 addEventListener("pointerdown", e => { if (e.pointerType === "touch") still(true); }, true);
 addEventListener("pointermove", e => still(e.pointerType === "touch"), true);
 
-// One click selects, a double click also frames it on the map: the same everywhere. Clicking what's selected clears it, but
-// only once it's clear that no second click is coming. key: what was clicked; on(): is it selected now?
-// The two clicks are timed by when they were made, not by when they're handled: the first one's redraw can hold up the second.
+// One click selects, a double click also centres the map on it, a triple click zooms to it as well: the same everywhere. Clicking
+// what's selected clears it, but only once it's clear that no second click is coming. key: what was clicked; on(): is it selected now?
+// The clicks are timed by when they were made, not by when they're handled: the first one's redraw can hold up the second.
 // tap.stay: the click was made on another tab's map and came here with what it's on (MapView.jump): it selects, it doesn't clear.
-const DBL_MS = 500, CLEAR_MS = 300, tapped = { key: null, at: 0, timer: 0 };
+// tap.n: which click frame() is for. The second: the map goes there as zoomed as it is; the third: it zooms too, to NEAR at most
+// (MapView.fitBox, locate, followAt).
+const DBL_MS = 500, CLEAR_MS = 300, tapped = { key: null, at: 0, timer: 0, n: 0 };
 let pressAt = 0;
-for (const t of ["pointerup", "keydown"]) addEventListener(t, e => { pressAt = e.timeStamp; }, true);
-const tapping = key => tapped.key === key && pressAt - tapped.at < DBL_MS;   // would a click on it now be the second one of a double click?
+for (const t of ["pointerup", "keydown", "contextmenu"]) addEventListener(t, e => { pressAt = e.timeStamp; }, true);   // (a right click's menu can come before its pointerup)
+const tapping = key => tapped.key === key && pressAt - tapped.at < DBL_MS;   // would a click on it now be the next one of a double or triple click?
 function tap(key, h) {
-  const { on, pick, clear, frame } = h, again = tapping(key);
+  const { on, pick, clear, frame } = h, n = tapping(key) ? tapped.n + 1 : 1;
   clearTimeout(tapped.timer);
-  tapped.key = again ? null : key; tapped.at = pressAt; tapped.h = h;
+  tapped.n = n; tapped.key = n < 3 ? key : null; tapped.at = pressAt; tapped.h = h;
   if (!on()) pick();   // also the second click of a slow double click, after the first one cleared it
-  else if (!again && !tap.stay) tapped.timer = setTimeout(clear, CLEAR_MS);
-  if (again && frame) { frame(); MapView.reveal(); }
+  else if (n === 1 && !tap.stay) tapped.timer = setTimeout(clear, CLEAR_MS);
+  if (n > 1 && frame) { tap.n = n; try { frame(); } finally { tap.n = 0; } MapView.reveal(); }
 }
-// the second click of a double click, on the spot where the first one hit something that has moved on since: it still counts
+// the next click of a double or triple click, on the spot where the first one hit something that has moved on since: it still counts
 const tapAgain = () => tap(tapped.key, tapped.h);
 
 // Put a segmented control into el. If it already holds the same buttons, they're updated in place (text,
@@ -360,8 +362,8 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // key(row): what makes it the same row after a refresh. isSel(row): the selected one, which keeps its place on screen
 // when a refresh moves rows around it. highlight(pred) lights rows up (hovering the map) until the next call.
 class DataTable {
-  constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, pin = () => 0, onFilter, virtual = false, key = r => r.id, isSel = () => false } = {}) {
-    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, pin, onFilter, virtual, key, isSel });
+  constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, onFilter, virtual = false, key = r => r.id, isSel = () => false } = {}) {
+    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
     if (virtual) el.addEventListener("scroll", () => {
       if (!this.vRaf) this.vRaf = requestAnimationFrame(() => { this.vRaf = 0; this.renderWindow(false); });
     }, { passive: true });
@@ -506,7 +508,7 @@ class DataTable {
     const sorted = rows.filter(r => this.passes(r)).sort((a, b) => {
       const va = col.val(a), vb = col.val(b);
       const r = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true });
-      return this.pin(a) - this.pin(b) || r * this.sort.dir || String(a.id ?? "").localeCompare(String(b.id ?? ""), undefined, { numeric: true });
+      return r * this.sort.dir || String(a.id ?? "").localeCompare(String(b.id ?? ""), undefined, { numeric: true });
     });
     this.sorted = sorted;
     if (this.virtual && sorted.length > 150) {

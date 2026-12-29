@@ -176,7 +176,6 @@ const SinkTab = (() => {
   // one thing is selected at a time: a sink, an item, or nothing
   function select(id, item = null) {
     sel = id; selItem = item;
-    if (sel || selItem) map.unpick();
     render(); emphasize();
   }
   function pick(id, fromMap = false) {

@@ -20,7 +20,6 @@ const COLLECTIBLES = [
   { name: "Purple Power Slug", total: 257, color: "#d55181", note: "5 power shards each" },
   { name: "Hard Drive", total: 118, color: "#f2c14e", note: "alternate recipes via MAM research" },
 ];
-const COL_LAYER = name => name === "Hard Drive" ? "harddrive" : name === "Somersloop" ? "sloop" : name === "Mercer Sphere" ? "sphere" : "slug";
 const fmtDur = mins => !isFinite(mins) || mins < 0 ? "–" : mins < 1 ? "<1 min" : mins < 60 ? `${Math.round(mins)} min` : mins < 48 * 60 ? `${(mins / 60).toFixed(1)} h` : `${(mins / 1440).toFixed(1)} days`;
 
 // shared by the Overview tab too
@@ -99,7 +98,8 @@ const Progression = (() => {
   }
   const fast = () => load(["getSpaceElevator", "getHUBTerminal", "getResourceSink", "getProdStats", "getWorldInv", "getCloudInv"]);
   const slow = () => load(["getSchematics", "getResearchTrees", "getTradingPost", "getSessionInfo", "getRecipes"]);
-  const world = () => load(["getArtifacts", "getPowerSlug", "getDropPod", "getResourceNode"]);
+  const finds = () => load(["getArtifacts", "getPowerSlug", "getDropPod"]);   // picked up while you watch: they should go from the map soon after
+  const world = () => load(["getResourceNode"]);
 
   const rateOf = name => (data.getProdStats || []).find(p => p.Name === name)?.CurrentProd || 0;
   const stockOf = name => ((data.getWorldInv || []).find(p => p.Name === name)?.Amount || 0) + ((data.getCloudInv || []).find(p => p.Name === name)?.Amount || 0);
@@ -205,12 +205,12 @@ const Progression = (() => {
     return `
       <h3>Collectibles found</h3>
       <div class="hbars">${COLLECTIBLES.map(c => { const pods = c.name === "Hard Drive", ready = loaded && (!pods || data.getDropPod), found = ready ? c.total - left(c.name) : 0;
-        return `<div class="hb${ui.node.includes(c.name) ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · click to select, double-click to zoom to them; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(c.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(c.name)} on the map"${ui.node.includes(c.name) ? " checked" : ""}></span><span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
+        return `<div class="hb${ui.node.includes(c.name) ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · click to select, double-click to go to them, triple-click to zoom; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(c.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(c.name)} on the map"${ui.node.includes(c.name) ? " checked" : ""}></span><span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${found / c.total * 100}%;background:var(--s1)"></i></div>
           <div class="hb-val"${pods && dropPodState === "unavailable" ? ' title="Drop-pod data unavailable"' : ""}>${ready ? `<b>${found}</b> <span class="muted">/ ${c.total}</span>` : pods && dropPodState === "unavailable" ? "unavailable" : "…"}</div></div>`; }).join("")}</div>
       <h3>Resource nodes tapped · ${tapped} of ${nodes.length} <span class="muted sub">(incl. wells and geysers)</span></h3>
       <div class="hbars">${[...byRes.values()].sort((a, b) => b.tapped - a.tapped || a.name.localeCompare(b.name)).map(r =>
-        `<div class="hb${ui.node.includes(r.name) ? " on" : ""}" data-node="${esc(r.name)}" title="Click to select ${esc(r.name)}, double-click to zoom to it; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(r.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(r.name)} on the map"${ui.node.includes(r.name) ? " checked" : ""}></span><span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
+        `<div class="hb${ui.node.includes(r.name) ? " on" : ""}" data-node="${esc(r.name)}" title="Click to select ${esc(r.name)}, double-click to go to it, triple-click to zoom; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(r.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(r.name)} on the map"${ui.node.includes(r.name) ? " checked" : ""}></span><span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${r.tapped / r.n * 100}%;background:var(--s3)"></i></div>
           <div class="hb-val"><b>${r.tapped}</b> <span class="muted">/ ${r.n}</span></div></div>`).join("")}</div>`;
   }
@@ -233,30 +233,34 @@ const Progression = (() => {
     Pop.sec(`Per minute at 100% / 250% clock · ${esc(n.Purity)} ×${PURE[n.Purity] ?? 1}`) + nodeRates(n).map(([k, v]) => Pop.row(k, v)).join("") +
     (n.Exploited ? Pop.note("an extractor is built on it") : "") + Pop.where(n.location);
 
+  // on the map: what's selected is ringed (resources: white = untapped, green = tapped; collectibles: their colour) and, faintly,
+  // the kind under the mouse in the list
+  let preview = null;
+  function emphasize() {
+    const all = [...(data.getArtifacts || []), ...(data.getPowerSlug || []), ...(data.getDropPod || []), ...(data.getResourceNode || [])];
+    const ring = a => COLLECTIBLES.find(c => c.name === a.Name)?.color || (a.Exploited ? "#5fcf80" : "#ffffff");
+    map.setEmphasis(new Map(all.filter(a => ui.node.includes(a.Name)).map(a => [a.ID, ring(a)])),
+                    new Map(all.filter(a => a.Name === preview && !ui.node.includes(preview)).map(a => [a.ID, "#fa9549"])));
+  }
+  function setPreview(name) { if (name !== preview) { preview = name; emphasize(); } }
+
   function renderMap() {
     if (!map) return;
-    const pt = (a, extra) => ({ id: a.ID, x: a.location.x, y: a.location.y, z: a.location.z, node: a.Name, ...extra });
+    // (big: a selected kind is drawn larger; the rest stay as they are, small beside it)
+    const pt = (a, extra) => ({ id: a.ID, x: a.location.x, y: a.location.y, z: a.location.z, node: a.Name, big: ui.node.includes(a.Name) ? 1.8 : 1, ...extra });
     const col = name => COLLECTIBLES.find(c => c.name === name)?.color;
     map.setPoints("sloop", (data.getArtifacts || []).filter(a => a.Name === "Somersloop").map(a => pt(a, { label: "Somersloop", tip: () => collectTip(a) })));
     map.setPoints("sphere", (data.getArtifacts || []).filter(a => a.Name === "Mercer Sphere").map(a => pt(a, { label: "Mercer Sphere", tip: () => collectTip(a) })));
     map.setPoints("slug", (data.getPowerSlug || []).map(a => pt(a, { label: a.Name, color: col(a.Name), tip: () => collectTip(a) })));
     map.setPoints("harddrive", (data.getDropPod || []).filter(a => Number.isFinite(a.location?.x) && Number.isFinite(a.location?.y)).map(a => pt(a, { label: a.Name, tip: () => dropPodTip(a) })));
-    const pickCols = COLLECTIBLES.filter(c => ui.node.includes(c.name));
-    const resources = ui.node.filter(name => !COLLECTIBLES.some(c => c.name === name));
-    const nodes = (data.getResourceNode || []).filter(n => !resources.length || resources.includes(n.Name));
+    const nodes = data.getResourceNode || [];
     const nl = n => `${n.Name} · ${n.Purity}${n.NodeType !== "Node" ? " · " + n.NodeType : ""}${n.Exploited ? " · tapped" : ""}`;
     map.setPoints("free", nodes.filter(n => !n.Exploited).map(n => pt(n, { iconName: n.Name, label: nl(n), color: n.Purity === "Pure" ? "#f2f2f2" : n.Purity === "Normal" ? "#aab1bd" : "#6b7380", tip: () => nodeTip(n) })));
     map.setPoints("tapped", nodes.filter(n => n.Exploited).map(n => pt(n, { iconName: n.Name, label: nl(n), tip: () => nodeTip(n) })));
-    // the picked thing is drawn big with a ring (resources: white = untapped, green = tapped; collectibles: their colour)
-    const BASE = { free: RESOURCE_NODE_SIZE, tapped: RESOURCE_NODE_SIZE, sloop: 4.5, sphere: 4, slug: 3, harddrive: 4.5 };
-    for (const l of map.layers) if (l.key in BASE) l.size = BASE[l.key] * ((resources.length && (l.key === "free" || l.key === "tapped")) || pickCols.some(c => COL_LAYER(c.name) === l.key) ? 1.8 : 1);
-    map.setEmphasis(!ui.node.length ? null : new Map([
-      ...(resources.length ? nodes.map(n => [n.ID, n.Exploited ? "#5fcf80" : "#ffffff"]) : []),
-      ...[...(data.getArtifacts || []), ...(data.getPowerSlug || []), ...(data.getDropPod || [])].filter(a => pickCols.some(c => c.name === a.Name)).map(a => [a.ID, col(a.Name)]),
-    ]));
+    emphasize();
     // frame the map once the collectibles and nodes have loaded (players arrive first and would otherwise set the zoom)
     if (!framed && data.getArtifacts && data.getResourceNode) { framed = true; map.autoFit(() => ui.node.length ? map.fitEmphasis() : map.fit()); }
-    $("pgNodeFilter").innerHTML = ui.node.length ? `Showing: <b>${ui.node.map(esc).join(", ")}</b> <button class="b" data-clear-node>Show all</button>` : "click to select; Ctrl/Cmd-click or use checkboxes for multiple";
+    $("pgNodeFilter").innerHTML = ui.node.length ? `Selected: <b>${ui.node.map(esc).join(", ")}</b> <button class="b" data-clear-node>Clear</button>` : "click to select; Ctrl/Cmd-click or use checkboxes for multiple";
   }
 
   function render() {
@@ -302,7 +306,11 @@ const Progression = (() => {
       tooltip: p => `<div class="row"><span>${esc(p.label)}</span></div>`,
       // a collectible or a resource node is clicked like its row under Exploration (Ctrl/Cmd: one of several); empty map: nothing
       onClick: (p, e) => { if (!p) { if (ui.node.length) setNodes([]); } else if (rowOf(p.node)) return pickNode(p.node, e.ctrlKey || e.metaKey, true), true; },
+      onHover: p => { for (const row of root.querySelectorAll("[data-node]")) row.classList.toggle("hl", row.dataset.node === p?.node); },   // its row lights up
     });
+    // hovering a row under Exploration rings its kind on the map
+    $("pgWorld").addEventListener("mousemove", e => setPreview(e.target.closest("[data-node]")?.dataset.node ?? null));
+    onLeave($("pgWorld"), () => setPreview(null));
     root.addEventListener("mousemove", e => {
       const m = e.target.closest("[data-sch]"), s = m && (data.getSchematics || []).find(x => x.ID === m.dataset.sch);
       if (s) { showPopAt(milestoneTip(s, m.hasAttribute("data-locked")), e.clientX, e.clientY); tipOn = true; }
@@ -325,7 +333,6 @@ const Progression = (() => {
     }
     function setNodes(list) {
       ui.node = list;
-      if (list.length) map.unpick();
       framed = true; map.fitted = true;   // keep the current view even if data arrives after the selection
       try { localStorage.setItem("pg.ui", JSON.stringify(ui)); } catch {}
       render();
@@ -343,8 +350,8 @@ const Progression = (() => {
     seState, milestoneTiers, collectTip, nodeTip, COLLECTIBLES,   // the shared resource layers on other maps use these
     show() {
       if (!map) init();
-      fast(); slow(); world();
-      if (!timers.length) timers = [every(fast, 10000), every(slow, 60000), every(world, 300000)];
+      fast(); slow(); finds(); world();
+      if (!timers.length) timers = [every(fast, 10000), every(slow, 60000), every(finds, 10000), every(world, 300000)];
     },
     hide() { timers.forEach(stopPoll); timers = []; },
   };

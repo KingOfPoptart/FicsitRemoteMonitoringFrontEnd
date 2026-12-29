@@ -237,7 +237,6 @@ const Power = (() => {
   function setPreview(s) { if (!same(s, preview)) { preview = s; emphasize(); } }
   function select(s) {
     sel = s; preview = null;
-    if (sel) map.unpick();
     render();
   }
   function pick(s, fromMap = false) {
@@ -528,7 +527,7 @@ const Power = (() => {
       key: t.type, cls: same(sel, { kind: "bar", gen: true, name: t.type }) ? "on" : "",
       label: `<span class="with-icon">${icon(t.type, "icon sm")}<span>${esc(t.type)}<br><span class="muted sub">${t.on} of ${t.n} running${[...t.fuels].map(([f, r]) => ` · ${fmtRate(r)} ${esc(f)}/min`).join("")}</span></span></span>`,
       value: t.out, cap: t.cap, text: `<b>${fmtNum(t.out)}</b> <span class="muted">/ ${fmtNum(t.cap)} MW</span>`,
-      title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity · click to select, double-click to zoom to them`,
+      title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity · click to select, double-click to go to them, triple-click to zoom`,
     })), { color: "var(--s1)", capColor: "var(--track)" });
 
     // consumption by building type (top 10 and Hoverpacks, rest folded into Other)
@@ -548,7 +547,7 @@ const Power = (() => {
       key: b.other ? undefined : b.name, cls: same(sel, { kind: "bar", gen: false, name: b.name }) ? "on" : "",
       label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.players?.length ? b.players.map(esc).join(", ") : `${b.n} building${b.n === 1 ? "" : "s"}`}</span></span></span>`,
       value: b.cur, cap: b.max, text: `<b>${fmtNum(b.cur, b.cur < 10 ? 1 : 0)}</b> <span class="muted">/ ${fmtNum(b.max, b.max < 10 ? 1 : 0)} MW</span>`,
-      title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to select, double-click to zoom to them"}`,
+      title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to select, double-click to go to them, triple-click to zoom"}`,
     })), { color: "var(--s2)", capColor: "var(--track)" });
     const unpowered = usage.filter(u => u.PowerInfo && u.PowerInfo.CircuitID === -1 && /Build_(Constructor|Smelter|Assembler|Foundry|Manufacturer|Refinery|Packager|Blender|HadronCollider|Converter|QuantumEncoder|Miner|WaterPump|OilPump)/.test(u.ClassName || u.ID)).length;
     $("wUnpowered").textContent = unpowered ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
@@ -669,8 +668,8 @@ const Power = (() => {
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>
             <div class="card-body" id="wLayout"></div></section>
           <section class="card w-break"><div class="break-cols">
-            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · double-click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
-            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · double-click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
+            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · double-click to go there · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
+            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · double-click to go there · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
               <p class="warn-text small" id="wUnpowered"></p></div></div></section>
           </div>
         </div>
@@ -824,9 +823,9 @@ const Power = (() => {
     if (String(ui.grid) === String(grid)) return;
     ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); showGridChip();
   }
-  // a grid was clicked, in the list or as a pole on the map: selected like anything else (again: back to all grids), a double click frames it
+  // a grid was clicked, in the list or as a pole on the map: selected like anything else (again: back to all grids), a double click centres the map on it
   function pickGrid(v) {
-    tap("grid " + v, { on: () => String(ui.grid) === v, pick: () => { map.stopFollow(); selectGrid(v); }, clear: () => selectGrid("all"), frame: () => map.fit() });
+    tap("grid " + v, { on: () => String(ui.grid) === v, pick: () => selectGrid(v), clear: () => selectGrid("all"), frame: () => map.fit() });
   }
   // header "fuse tripped" chip: cycle through tripped grids (same as picking one in the grid list: the second click of a double click frames what the first one picked)
   function cycleTrippedGrid() {

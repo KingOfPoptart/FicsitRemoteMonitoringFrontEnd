@@ -367,7 +367,7 @@ const Production = (() => {
     const mk = vm.filter(m => relation(m) === "make").length, us = vm.filter(m => relation(m) === "use").length;
     $("pMachCount").textContent = `${vm.length} of ${machines.length}`;
     $("pFocus").innerHTML = selected ? `<span class="key make"></span>${mk} make · <span class="key use"></span>${us} use ${icon(selected, "icon sm")}<b>${esc(selected)}</b>
-      <span class="muted">— listed first and highlighted on the map</span> <button class="b" id="pUnfocus">Clear highlight</button>` : "";
+      <span class="muted">— marked in this table and ringed on the map</span> <button class="b" id="pUnfocus">Clear highlight</button>` : "";
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
     for (const m of vm) if (m.loc) {
       const key = byType.has("b:" + m.building) ? "b:" + m.building : "b:Other";
@@ -392,10 +392,8 @@ const Production = (() => {
   function select(kind, id) {
     const item = selected;
     selected = kind === "item" ? id : ""; selMachine = kind === "machine" ? id : null;
-    if (kind) map.unpick();
     render();
     if (selected !== item) pollHistory();
-    if (selected) $("pMachines").scrollTop = 0;   // its machines are listed first
   }
   function pick(kind, id, fromMap = false) {
     tap(kind + " " + id, { on: () => (kind === "item" ? selected : selMachine) === id, clear: () => select(null), frame: () => map.fitEmphasis(),
@@ -489,7 +487,7 @@ const Production = (() => {
       <div class="pgrid">
         <div class="pcol">
           <section class="card p-items"><div class="card-head"><h2>Items</h2><span class="hint" id="pItemCount"></span>
-            <span class="hint">per minute, fluids in m³ · click an item for its details and machines, double-click to zoom to them</span>
+            <span class="hint">per minute, fluids in m³ · click an item for its details and machines, double-click to go to them, triple-click to zoom</span>
             <button class="b" id="pItemClear">Clear filters</button></div>
             <div class="table-wrap dtw" id="pItems"></div></section>
           <section class="card p-mach"><div class="card-head"><h2>Machines</h2><span class="hint" id="pMachCount"></span>
@@ -537,8 +535,7 @@ const Production = (() => {
       { key: "clock", label: "Clock", minW: 62, filter: { value: r => pct(r.clock), noun: "" }, num: true, title: "Clock speed · power shards · Somersloops", val: r => r.clock,
         cell: r => `${pct(r.clock)}${r.shards ? `<br><span class="muted sub" title="Power shards">◆${r.shards}</span>` : ""}${r.sloops ? ` <span class="muted sub" title="Somersloops">✦${r.sloops}</span>` : ""}` },
       { key: "mw", label: "MW", minW: 58, num: true, title: "Power draw now (max)", val: r => r.mw, cell: r => `${fmtNum(r.mw, 1)}<br><span class="muted sub">max ${fmtNum(r.maxMw, 1)}</span>` },
-    ], { sortKey: "status", storeKey: "pt.machSort", virtual: true, onFilter: () => render(), isSel: r => r.id === selMachine, rowAttrs: r => `data-mid="${esc(r.id)}" class="${r.id === selMachine ? "sel" : ""}${relation(r) ? " rel-" + relation(r) : ""}"`,
-         pin: r => relation(r) ? 0 : 1 });   // the clicked item's machines first, keeping the column sort among them
+    ], { sortKey: "status", storeKey: "pt.machSort", virtual: true, onFilter: () => render(), isSel: r => r.id === selMachine, rowAttrs: r => `data-mid="${esc(r.id)}" class="${r.id === selMachine ? "sel" : ""}${relation(r) ? " rel-" + relation(r) : ""}"` });
 
 
 
