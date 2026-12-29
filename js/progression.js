@@ -73,7 +73,7 @@ function dropPodTip(p) {
 }
 
 const Progression = (() => {
-  let data = {}, timers = [], map, framed = false, tipOn = false;
+  let data = {}, timers = [], map, framed = false, tipOn = false, worldHtml = "";
   let dropPodState = "loading";
   const root = $("tab-progression");
   const ui = (() => { try { return { node: [], ...JSON.parse(localStorage.getItem("pg.ui") || "{}") }; } catch { return { node: [] }; } })();
@@ -205,12 +205,12 @@ const Progression = (() => {
     return `
       <h3>Collectibles found</h3>
       <div class="hbars">${COLLECTIBLES.map(c => { const pods = c.name === "Hard Drive", ready = loaded && (!pods || data.getDropPod), found = ready ? c.total - left(c.name) : 0;
-        return `<div class="hb${ui.node.includes(c.name) ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · click to select; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(c.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(c.name)} on the map"${ui.node.includes(c.name) ? " checked" : ""}></span><span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
+        return `<div class="hb${ui.node.includes(c.name) ? " on" : ""}" data-node="${esc(c.name)}" title="${esc(c.note)} · click to select, double-click to zoom to them; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(c.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(c.name)} on the map"${ui.node.includes(c.name) ? " checked" : ""}></span><span>${esc(c.name)}<br><span class="muted sub">${esc(c.note)}</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${found / c.total * 100}%;background:var(--s1)"></i></div>
           <div class="hb-val"${pods && dropPodState === "unavailable" ? ' title="Drop-pod data unavailable"' : ""}>${ready ? `<b>${found}</b> <span class="muted">/ ${c.total}</span>` : pods && dropPodState === "unavailable" ? "unavailable" : "…"}</div></div>`; }).join("")}</div>
       <h3>Resource nodes tapped · ${tapped} of ${nodes.length} <span class="muted sub">(incl. wells and geysers)</span></h3>
       <div class="hbars">${[...byRes.values()].sort((a, b) => b.tapped - a.tapped || a.name.localeCompare(b.name)).map(r =>
-        `<div class="hb${ui.node.includes(r.name) ? " on" : ""}" data-node="${esc(r.name)}" title="Click to select ${esc(r.name)}; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(r.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(r.name)} on the map"${ui.node.includes(r.name) ? " checked" : ""}></span><span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
+        `<div class="hb${ui.node.includes(r.name) ? " on" : ""}" data-node="${esc(r.name)}" title="Click to select ${esc(r.name)}, double-click to zoom to it; Ctrl/Cmd-click or use the checkbox for multiple"><div class="hb-label"><span class="with-icon"><span class="pg-pick-icon">${icon(r.name, "icon sm")}<input type="checkbox" aria-label="Show ${esc(r.name)} on the map"${ui.node.includes(r.name) ? " checked" : ""}></span><span>${esc(r.name)}<br><span class="muted sub">${r.pureT}/${r.pure} pure tapped</span></span></span></div>
           <div class="hb-track"><i class="cap" style="width:100%;background:var(--track)"></i><i style="width:${r.tapped / r.n * 100}%;background:var(--s3)"></i></div>
           <div class="hb-val"><b>${r.tapped}</b> <span class="muted">/ ${r.n}</span></div></div>`).join("")}</div>`;
   }
@@ -235,7 +235,7 @@ const Progression = (() => {
 
   function renderMap() {
     if (!map) return;
-    const pt = (a, extra) => ({ id: a.ID, x: a.location.x, y: a.location.y, z: a.location.z, ...extra });
+    const pt = (a, extra) => ({ id: a.ID, x: a.location.x, y: a.location.y, z: a.location.z, node: a.Name, ...extra });
     const col = name => COLLECTIBLES.find(c => c.name === name)?.color;
     map.setPoints("sloop", (data.getArtifacts || []).filter(a => a.Name === "Somersloop").map(a => pt(a, { label: "Somersloop", tip: () => collectTip(a) })));
     map.setPoints("sphere", (data.getArtifacts || []).filter(a => a.Name === "Mercer Sphere").map(a => pt(a, { label: "Mercer Sphere", tip: () => collectTip(a) })));
@@ -265,7 +265,8 @@ const Progression = (() => {
     $("pgHub").innerHTML = renderHub();
     $("pgTiers").innerHTML = data.getSchematics ? renderTiers() : `<p class="muted">Loading…</p>`;
     $("pgOther").innerHTML = renderOther();
-    $("pgWorld").innerHTML = renderWorld();
+    const world = renderWorld();
+    if (worldHtml !== world) $("pgWorld").innerHTML = worldHtml = world;   // only when it changes: rebuilding it under the mouse swallowed clicks
     renderMap();
     const st = seState(data.getSpaceElevator?.[0]), tiers = milestoneTiers(data.getSchematics || []);
     const top = tiers.filter(t => t.done).pop();
@@ -299,6 +300,8 @@ const Progression = (() => {
         { key: "tapped", group: "Resource nodes", label: "Tapped nodes", color: "#199e70", size: RESOURCE_NODE_SIZE, shape: "square" },
       ],
       tooltip: p => `<div class="row"><span>${esc(p.label)}</span></div>`,
+      // a collectible or a resource node is clicked like its row under Exploration (Ctrl/Cmd: one of several); empty map: nothing
+      onClick: (p, e) => { if (!p) { if (ui.node.length) setNodes([]); } else if (rowOf(p.node)) return pickNode(p.node, e.ctrlKey || e.metaKey, true), true; },
     });
     root.addEventListener("mousemove", e => {
       const m = e.target.closest("[data-sch]"), s = m && (data.getSchematics || []).find(x => x.ID === m.dataset.sch);
@@ -309,21 +312,23 @@ const Progression = (() => {
     function selectNode(e) {
       const n = e.target.closest("[data-node]");
       const restoreFocus = n && e.target.matches('input[type="checkbox"]') ? n.dataset.node : null;
-      if (n) {
-        const name = n.dataset.node;
-        const selected = ui.node.includes(name);
-        ui.node = restoreFocus || e.ctrlKey || e.metaKey
-          ? selected ? ui.node.filter(v => v !== name) : [...ui.node, name]
-          : selected && ui.node.length === 1 ? [] : [name];
-        // make sure what was picked is visible: its collectible layer, or both node layers
-        if (ui.node.includes(name)) { const col = COLLECTIBLES.find(c => c.name === name); map.setLayers(col ? { [COL_LAYER(col.name)]: true } : { free: true, tapped: true }); }
-      }
-      else if (e.target.closest("[data-clear-node]")) ui.node = [];
-      else return;
+      if (n) pickNode(n.dataset.node, restoreFocus || e.ctrlKey || e.metaKey);
+      else if (e.target.closest("[data-clear-node]")) setNodes([]);
+      if (restoreFocus) [...root.querySelectorAll("[data-node]")].find(row => row.dataset.node === restoreFocus)?.querySelector("input").focus();
+    }
+    function rowOf(name) { return [...root.querySelectorAll("[data-node]")].find(row => row.dataset.node === name); }
+    // multi: it joins or leaves what's selected, instead of being the one thing that is. A marker of one of several selected kinds leaves them be
+    function pickNode(name, multi, fromMap = false) {
+      if (multi) return setNodes(ui.node.includes(name) ? ui.node.filter(v => v !== name) : [...ui.node, name]);
+      tap("node " + name, { on: () => ui.node.length === 1 && ui.node[0] === name, clear: () => setNodes([]), frame: () => map.fitEmphasis(),
+        pick: () => { if (fromMap && ui.node.includes(name)) return; setNodes([name]); if (fromMap) rowOf(name)?.scrollIntoView({ block: "nearest" }); } });
+    }
+    function setNodes(list) {
+      ui.node = list;
+      if (list.length) map.unpick();
       framed = true; map.fitted = true;   // keep the current view even if data arrives after the selection
       try { localStorage.setItem("pg.ui", JSON.stringify(ui)); } catch {}
       render();
-      if (restoreFocus) [...root.querySelectorAll("[data-node]")].find(row => row.dataset.node === restoreFocus)?.querySelector("input").focus();
     }
     root.addEventListener("click", selectNode);
     root.addEventListener("contextmenu", e => {

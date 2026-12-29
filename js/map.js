@@ -1,5 +1,5 @@
 // The world map used by every tab: the in-game map image, pan/zoom, toggleable layers, hover tooltips,
-// "locate" (fly to a point and pulse it) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
+// "locate" (fly to a point) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
 // anything else (vehicle paths, rails, moving markers) through the draw() hook. Uses the page's WORLD/IMG/worldToImg/mapImg.
 "use strict";
 
@@ -68,19 +68,23 @@ const Pop = {
  *   layers: [{ key, label, color, on, shape: "dot"|"square"|"diamond"|"ring", size, swatch?: css for the button key,
  *              count?: () => n (for layers drawn by the tab instead of points) }],
  *   storeKey,                       localStorage key for which layers are on
- *   tooltip(point) -> html, onHover(point|null), onClick(point),
+ *   tooltip(point) -> html, onHover(point|null),
+ *   onClick(point, event) -> bool   a click on a marker: true if the tab selected something for it (else the map itself picks the marker);
+ *                                   onClick(null): an empty spot was clicked, or the map picked a marker: the tab's selection goes
  *   draw(ctx, now, mapView)         extra drawing between the map image and the point layers
  *   animate() -> bool               repaint continuously (~30 fps) while it says something on the map is moving
  *   fitTo() -> [image points], fitLabel   what the Fit button frames (default: the visible point layers)
- *   onPan()                         the user dragged the map
+ *   onSpot(mx, my) -> bool          a click on something the tab draws itself (not a point); true if it used the click
  *   extraTip(mx, my) -> html        hover popup for something drawn by draw() (canvas px), when no marker / belt is under the cursor
  *   dim                             darkening over the map image (0-1)
  * })
  * setPoints(layerKey, [{ id, x, y, color?, label?, ... }]) — world coordinates (Unreal cm)
+ * A layer with glide: ms (players, vehicles) eases its markers to each new position over that long instead of jumping.
+ * locate(id, true) also keeps the map centred on the point (even while it glides) until the user drags the map or picks something else.
  */
 // Players on any map: MapView({ players: true }) adds this layer, and one shared poll keeps every such map updated.
 const PLAYER_COLOR = "#22d3ee";   // cyan: nothing else on the maps uses it
-const playerLayer = () => ({ key: "players", group: "People", label: "Players", color: PLAYER_COLOR, size: 6, shape: "player", top: true });
+const playerLayer = () => ({ key: "players", group: "People", label: "Players", color: PLAYER_COLOR, size: 6, shape: "player", top: true, glide: 5000 });   // glide: the poll interval
 // Every map can show everything (one Layers menu with every kind of thing); each kind comes from a shared source that
 // fetches only while it's needed: a tab that uses its data is open (src.need() from that tab), or a map on the open
 // tab has one of its layers switched on (see every() in poll.js). Switching a layer on fetches it at once.
@@ -94,6 +98,29 @@ function runSource(src, ms) {
 const SOURCES = [];
 // FRM 1.5.5+ getPlayer pitch = where the player is looking (-90 down .. 90 up); older FRM always sent 0
 const lookLabel = p => typeof p !== "number" || p === 0 ? "" : Math.abs(p) < 5 ? " · looking ahead" : ` · looking ${p > 0 ? "up" : "down"} ${Math.round(Math.abs(p))}°`;
+// Gliding markers: a point on a glide layer carries gl = { fx, fy, tx, ty, frot, trot, t0, ms } (image px, canvas degrees) and
+// is drawn at glideAt(gl, now): linear from where it was last drawn to where the latest update put it.
+const GLIDE_SNAP_CM = 50000;   // a jump this long (respawn, teleport) is not driving: the marker snaps instead of sliding across the map
+const turnBy = d => ((d % 360) + 540) % 360 - 180;   // the shortest way round, -180..180
+// view glides (Fit, Whole map, and the move onto something the map starts following): duration and ease-out cubic, as goTo
+const VIEW_GLIDE_MS = 350;
+const ARROWS = ["players", "veh"];   // the layers whose markers move: a double click follows one
+const viewGlideEase = u => 1 - (1 - u) ** 3;
+function glideAt(g, now) {
+  const t = Math.min(1, Math.max(0, (now - g.t0) / g.ms));
+  return { x: g.fx + (g.tx - g.fx) * t, y: g.fy + (g.ty - g.fy) * t, rot: g.frot == null || g.trot == null ? g.trot : g.frot + turnBy(g.trot - g.frot) * t };
+}
+// point q (just built, at its new position) takes over from o, the same thing in the previous update: it starts where o is drawn now
+function glideFrom(q, o, ms, now) {
+  if (!o) return;   // new on the map: appears where it is
+  const f = o.gl ? glideAt(o.gl, now) : { x: o.ip.x, y: o.ip.y, rot: o.rot ?? null };
+  const dx = q.ip.x - f.x, dy = q.ip.y - f.y;
+  if (Math.hypot(dx, dy) * (WORLD.x1 - WORLD.x0) / IMG > GLIDE_SNAP_CM) return;
+  const trot = typeof q.rot === "number" ? q.rot : null, moves = Math.abs(dx) + Math.abs(dy) > 0.01 || (f.rot != null && trot != null && Math.abs(turnBy(trot - f.rot)) > 0.1);
+  if (!moves) return;
+  q.gl = { fx: f.x, fy: f.y, tx: q.ip.x, ty: q.ip.y, frot: f.rot, trot, t0: now, ms, moves };
+  q.ip = { x: f.x, y: f.y }; if (f.rot != null && trot != null) q.rot = f.rot;
+}
 const Players = {
   list: [], maps: new Set(), tabs: new Set(), timer: null, loaded: false, owns: k => k === "players",
   attach(mv) { this.maps.add(mv); this.push(mv); runSource(this, 5000); },
@@ -206,11 +233,11 @@ const Logistics = {
     const hl = this.headlift, f = mv.opts.logistics;
     if (!f) return;
     const keep = ({ n }) => { const net = this.byId?.get(n); return f({ n, p: net?.p, w: net?.w }); };   // a map's filter takes pipe pieces
-    mv.setPoints("pumps", (hl?.pumps || []).filter(p => keep({ n: p.n })).map(p => ({ id: p.id, x: p.x, y: p.y, z: p.z * 100, label: p.name, pump: p,
+    mv.setPoints("pumps", (hl?.pumps || []).filter(p => keep({ n: p.n })).map(p => ({ id: p.id, x: p.x, y: p.y, z: p.z * 100, label: p.name, pump: p, tab: "pipes",
       color: p.sev === "bad" ? "#ef5f5f" : p.sev === "warn" ? "#f2c14e" : p.valve ? "#99f6e4" : PIPE_COLOR[1], tip: () => pumpTip(p) })));
-    mv.setPoints("headlift", [...(hl?.runs || []).filter(r => r.sev !== "ok" && keep({ n: r.n })).map(r => ({ id: "hl:" + r.id, x: r.top.x, y: r.top.y, z: r.top.z * 100, net: r.n, run: r,
+    mv.setPoints("headlift", [...(hl?.runs || []).filter(r => r.sev !== "ok" && keep({ n: r.n })).map(r => ({ id: "hl:" + r.id, x: r.top.x, y: r.top.y, z: r.top.z * 100, net: r.n, run: r, tab: "pipes",
                                  color: r.sev === "bad" ? "#ef5f5f" : "#f2c14e", label: HL_TEXT[r.sev], tip: () => runTip(r) })),
-                              ...(hl?.pumps || []).filter(p => p.sev !== "ok" && keep({ n: p.n })).map(p => ({ id: "hl:" + p.id, x: p.x, y: p.y, z: p.z * 100, net: p.n,
+                              ...(hl?.pumps || []).filter(p => p.sev !== "ok" && keep({ n: p.n })).map(p => ({ id: "hl:" + p.id, x: p.x, y: p.y, z: p.z * 100, net: p.n, tab: "pipes",
                                  color: p.sev === "bad" ? "#ef5f5f" : "#f2c14e", label: p.name, tip: () => pumpTip(p) }))]);
   },
 };
@@ -364,12 +391,12 @@ const PowerNet = {
   },
   gridOf(circuit) { const id = this.groupOf.get(circuit); return id == null ? null : (this.grids || []).find(g => g.CircuitGroupID === id); },
   push(mv) {
-    const keep = mv.opts.powerNet, pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, z: o.location.z, ...extra };
+    const keep = mv.opts.powerNet, pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, z: o.location.z, tab: "power", ...extra };
     for (const k of ["poles", "outlets", "towers"])
       mv.setPoints(k, this.poles.filter(x => x.kind === k && keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: `${x.Name} · ${x.Connections} of ${x.MaxConnections} wires`, tip: () => poleTip(x) })).filter(Boolean));
     mv.setPoints("switches", this.switches.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, color: x.IsOn ? POWER_COLOR : "#6b7380",
       label: `${x.SwitchTag || x.Name || "Power Switch"} · ${x.IsOn ? "on" : "off"}${x.Priority >= 0 ? ` · priority ${x.Priority}` : ""}`, tip: () => switchTip(x) })).filter(Boolean));
-    mv.setPoints("pstorage", this.storage.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: "Power Storage", tip: () => pstorageTip(x) })).filter(Boolean));
+    mv.setPoints("pstorage", this.storage.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: "Power Storage", tab: null, tip: () => pstorageTip(x) })).filter(Boolean));   // (no row anywhere)
     mv.draw();
   },
 };
@@ -479,7 +506,7 @@ const Storage = {
   push(mv) {
     const keep = mv.opts.storage, by = {};
     for (const l of storageLayers()) by[l.key] = [];
-    for (const s of this.list) if (keep(s)) (by[storageKey(s.type)] || (by[storageKey(s.type)] = [])).push({ id: s.id, x: s.loc.x, y: s.loc.y, z: s.loc.z, label: s.type, storage: s.id, tip: () => storageTip(this.byId.get(s.id) || s) });
+    for (const s of this.list) if (keep(s)) (by[storageKey(s.type)] || (by[storageKey(s.type)] = [])).push({ id: s.id, x: s.loc.x, y: s.loc.y, z: s.loc.z, label: s.type, storage: s.id, tab: storageKind(s.type) === "fluid" ? "pipes" : "belts", tip: () => storageTip(this.byId.get(s.id) || s) });
     for (const [k, pts] of Object.entries(by)) mv.setPoints(k, pts);
   },
 };
@@ -633,10 +660,10 @@ const FactorySrc = {
       mv.setShared("gens", (prod.gens || []).map(g => pt(g, { label: `${g.Name} · ${fmtNum(g.out)} MW`, color: g.status === "running" ? GEN_COLOR : Power.G_STATUS[g.status].color, st: g.status, tab: "power",
         tip: () => Power.genPop(g) })).filter(Boolean));
     }
-    mv.setShared("hub", (this.d.getTradingPost || []).map(o => pt(o, { label: o.Name, tab: "progression", tip: () => hubTip(o) })).filter(Boolean));
+    mv.setShared("hub", (this.d.getTradingPost || []).map(o => pt(o, { label: o.Name, tip: () => hubTip(o) })).filter(Boolean));
     if (this.sinks) mv.setShared("sinks", this.sinks.map(s => ({ id: s.id, x: s.x, y: s.y, z: s.z, color: s.on ? SINK_COLOR : "var(--bad)", st: s.on ? "on" : "off", tab: "sink",
       label: `AWESOME Sink · ${s.feeds.length ? `up to ${Sink.k(Sink.feedPts(s))} points/min` : "nothing traced in"}${s.on ? "" : " · no power"}`, tip: () => Sink.tip(s) })));
-    mv.setShared("elevator", (this.d.getSpaceElevator || []).map(o => pt(o, { label: o.Name, tab: "progression", tip: () => elevatorTip(o) })).filter(Boolean));
+    mv.setShared("elevator", (this.d.getSpaceElevator || []).map(o => pt(o, { label: o.Name, tip: () => elevatorTip(o) })).filter(Boolean));
   },
 };
 // Vehicles on any map: one arrow per vehicle, coloured by status (the Vehicles tab draws its own, per type).
@@ -771,12 +798,85 @@ class MapView {
     try { localStorage.setItem("ft.legend", MapView.legendOn ? "1" : "0"); } catch {}
     for (const m of MapView.all) m.renderLegend();
   }
+  // a double click framed something (tap): the map comes into view too, if the page had scrolled it away
+  static reveal() { MapView.all.find(m => m.tab === activeTab)?.canvas.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
   // changing tabs: the next tab's map opens on the same spot at the same zoom as the map you were looking at (or the
   // last map you saw, when coming from a tab without one), so the map doesn't seem to jump. Called by showTab before it switches.
+  static trail = new Map();
   static carry(tab) {
+    for (const m of MapView.all) m.wanted = m.held = null;
     const cur = MapView.all.find(m => m.tab === activeTab && m.canvas.clientWidth);
     if (cur) MapView.last = cur.centre();
     if (tab !== activeTab) MapView.pending = MapView.last && MAP_TABS.includes(tab) ? { tab, ...MapView.last } : null;
+  }
+  // A click on something that belongs to another tab opens that tab with it selected, as a click on it there would. The map
+  // doesn't move: it stays where it was on the screen (the page scrolls for that) and shows the same spot, pixel for pixel, so
+  // the pointer is still on what was clicked, and a click on what was selected before leads straight back
+  static jump(w, from) {
+    const was = from.canvas.getBoundingClientRect(), v = { ...from.view }, full = from.canvas.closest(".xp-on"), e = w.e;
+    const sel = from.sole(), on = () => from.sole()?.id === sel.id;   // what's selected here, if it wasn't a click on this map that did it
+    if (sel && !MapView.trail.get(from.tab)?.on()) from.tread(sel, from.layers.find(x => x.key === sel.layer), null, on);
+    from.canvas.dispatchEvent(new MouseEvent("mouseout"));   // the pointer isn't on a map that's gone
+    showTab(w.p.tab);
+    const to = MapView.all.find(m => m.tab === w.p.tab); if (!to) return;
+    if (full) { setExpanded(to.canvas.closest(".card")); to.resize(); }   // a map opened to full screen stays so
+    to.goTo(v);
+    to.held = { x: was.left, y: was.top }; to.handedAt = performance.now(); to.hold();
+    for (const t of ["wheel", "touchmove", "keydown"]) addEventListener(t, () => { to.held = null; }, { once: true, passive: true });   // the user scrolls: the page is theirs
+    const r = to.canvas.getBoundingClientRect();
+    to.wanted = w; to.take();
+    to.clickAt = tapped.key ? { x: e.clientX - r.left, y: e.clientY - r.top, key: tapped.key } : null;   // a second click here makes it a double click
+    if (e.pointerType !== "touch") to.canvas.dispatchEvent(new PointerEvent("pointermove", e));   // and the pointer is on this one
+  }
+  // after a jump the map stays where it was on the screen, also while the new tab's layout settles (until the user scrolls): the
+  // page scrolls along with it, and what that can't make up for (no room to scroll, a map that sits a little higher) the view does
+  keep() {
+    const h = this.held; let r = this.canvas.getBoundingClientRect(); if (!r.width || r.left === h.x && r.top === h.y) return;
+    scrollBy({ top: r.top - h.y, behavior: "instant" }); r = this.canvas.getBoundingClientRect();
+    this.view.ox -= r.left - h.x; this.view.oy -= r.top - h.y; h.x = r.left; h.y = r.top; this.draw();
+  }
+  hold() { if (this.held && this.since(this.handedAt) < 3000) { this.keep(); requestAnimationFrame(() => this.hold()); } else this.held = null; }
+  // ms since t, or since this tab's data got here if that was later: a tab opened for the first time may take a while to load
+  // (not counted while it still is, for up to 30 s), and settles only then
+  since(t) { const now = performance.now(); return now - Math.max(t, now - t < 30000 ? this.readyAt ?? now : 0); }
+  // what a jump came for: selected by the tab as a click on it here would, as soon as it's here: the tab may still be loading.
+  // What's selected here already just stays (tap.stay)
+  take() {
+    const w = this.wanted; if (!w) return;
+    const own = w.p.id != null && this.find(w.p.id), p = own || w.p, h = tapped.h;
+    this.wanted = null; tap.stay = true;
+    try {
+      if (p.id == null) this.opts.onNetClick?.(p.net);
+      else if ((own || this.readyAt || !this.ownKeys.has(p.layer)) && this.opts.onClick?.(p, w.e)) ;   // once the tab has its data: on its map or not (a filter hides it)
+      else return void (this.wanted = this.since(w.e.timeStamp) < 5000 ? w : null);   // not here yet
+      this.tread(p, this.layers.find(x => x.key === p.layer) || w.l, h);
+      if (w.twice) tapAgain();   // it was double-clicked meanwhile
+    } finally { tap.stay = false; }
+  }
+  // a marker was clicked: its own tab selects it (see jump); here that's the tab, if it has a row for it
+  click(p, e) {
+    const l = this.layers.find(x => x.key === p.layer), h = tapped.h;
+    this.wanted = null;
+    const back = [...MapView.trail].find(([tab, c]) => tab !== this.tab && c.p.id === p.id && c.on())?.[1];   // it's what is selected on another tab: back there
+    if (back) p = back.p;
+    if (p.tab && p.tab !== this.tab) return MapView.jump({ p, l, e }, this);
+    if (p.id == null) { if (this.opts.onNetClick) this.opts.onNetClick(p.net); return; }
+    const got = this.opts.onClick?.(p, e);
+    if (!got && p.layer === "players") this.pickMark(p);   // what has no row anywhere isn't selected by a click
+    const q = typeof got === "string" && this.find(got) || p;   // (the tab selected something else with it: a sink, with what feeds it)
+    this.tread(q, q === p ? l : this.layers.find(x => x.key === q.layer), h);
+  }
+  // The marker a click selected something with stands for it on every other tab's map for as long as that stays selected,
+  // whatever layers are on there: MapView.trail, tab -> { p, l: its layer, on() }. Not the ones that move (they'd be left behind)
+  tread(p, l, h, on = tapped.h?.on) { if (on && tapped.h !== h && l && !ARROWS.includes(p.layer)) MapView.trail.set(this.tab, { p: { ...p, tab: this.tab }, l, on }); }
+  sole() { const id = this.picked?.id ?? (this.emphasis?.size === 1 ? this.emphasis.keys().next().value : null); return id == null ? null : this.find(id); }   // the one marker that's selected
+  // ... and so does what's selected here on a layer that's off: it's drawn for as long as it's selected, the layer stays off
+  crumbs() {
+    for (const [tab, c] of MapView.trail) if (!c.on()) MapView.trail.delete(tab);
+    const shown = id => this.layers.some(l => l.on && this.points[l.key]?.some(q => q.id === id)), off = [], seen = new Set();
+    if (this.emphasis || this.picked) for (const l of [...this.layers].sort((a, b) => b.on - a.on)) for (const p of this.points[l.key] || [])
+      if ((this.emphasis?.has(p.id) || this.picked?.id === p.id) && !seen.has(p.id)) { seen.add(p.id); if (!l.on) off.push({ p, l }); }
+    return [...off, ...[...MapView.trail].filter(([tab, c]) => tab !== this.tab && !shown(c.p.id)).map(([, c]) => c)];
   }
   // the view as centre (image coords) + zoom, independent of the canvas size
   centre() {
@@ -790,12 +890,12 @@ class MapView {
     const world = opts.world || {}, inOn = world.on || (() => false), replaces = new Set(world.replaces || []);
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
-    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles" }, ...Vehicles.networkLayers(),
+    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: 3000 }, ...Vehicles.networkLayers(),
                     ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
-    this.points = {}; this.hoverId = null; this.focus = null; this.fitted = false;
+    this.points = {}; this.hoverId = null; this.fitted = false;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
     // remembered on/off per map (".v3": the defaults changed when every map got every layer, so start over once)
     this.storeKey = opts.storeKey + ".v3";
@@ -814,6 +914,7 @@ class MapView {
     this.lgEl.addEventListener("mouseleave", e => this.legendHover(e));
     el.querySelector("canvas").addEventListener("mouseleave", () => this.markLegend(null));
     this.plBtn.addEventListener("contextmenu", e => { e.preventDefault(); this.nextPlayer(-1); });   // right-click: previous player
+    addEventListener("keydown", e => { if (e.key === "Escape" && this.following) this.stopFollow(); });
     this.playerButton();
     this.canvas = el.querySelector("canvas"); this.ctx = this.canvas.getContext("2d");
     this.view = { s: 0.1, ox: 0, oy: 0 };
@@ -845,30 +946,82 @@ class MapView {
       addEventListener("resize", () => this.closeMenu());
     }
     new ResizeObserver(() => this.resize()).observe(this.canvas);
+    // one pointer (mouse, pen or finger) drags the map, two fingers pinch it; a press that doesn't move is a click
+    const down = new Map();   // the pointers that are down, where they are on the canvas
     let drag = null;
-    this.canvas.addEventListener("mousedown", e => { this.anim = null; drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy, moved: false }; this.dragging = true; this.canvas.classList.add("dragging"); });
-    addEventListener("mouseup", e => {
-      if (drag && !drag.moved && e.target === this.canvas) {   // a click, not a pan
-        if (this.hoverId) { const p = this.find(this.hoverId); if (p && opts.onClick) opts.onClick(p); }
-        else if (opts.onNetClick) opts.onNetClick(this.hoverNet || null);   // a belt/pipe network, or empty map (null)
+    const spot = e => { const cr = this.canvas.getBoundingClientRect(); return { x: e.clientX - cr.left, y: e.clientY - cr.top }; };
+    const grip = moved => {   // where the map is held now: the pointer, or the middle of two and how far apart they are
+      const [a, b = a] = [...down.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y), ...this.view, moved };
+    };
+    this.canvas.addEventListener("pointerdown", e => {
+      if (e.button) return;   // the right button opens the menu
+      this.canvas.setPointerCapture(e.pointerId);
+      this.anim = null; down.set(e.pointerId, spot(e));
+      if (down.size > 1) this.stopFollow();   // pinching moves the view like a drag does
+      drag = grip(down.size > 1); this.dragging = true; this.canvas.classList.add("dragging");
+    });
+    this.canvas.addEventListener("pointermove", e => {
+      if (down.has(e.pointerId)) {
+        down.set(e.pointerId, spot(e));
+        const g = grip(), v = this.view, slop = e.pointerType === "mouse" ? 3 : 8;
+        if (!drag.moved && Math.abs(g.x - drag.x) + Math.abs(g.y - drag.y) > slop) { drag.moved = true; this.stopFollow(); if (e.pointerType === "touch") leave(); }
+        if (drag.moved) {   // what was under the grip stays under it
+          v.s = drag.d ? Math.min(8, Math.max(0.04, drag.s * g.d / drag.d)) : drag.s;
+          v.ox = g.x - (drag.x - drag.ox) * (v.s / drag.s); v.oy = g.y - (drag.y - drag.oy) * (v.s / drag.s); this.draw();
+        }
       }
+      if (e.pointerType !== "touch") hover(e);
+    });
+    const lift = e => {
+      if (!down.delete(e.pointerId)) return;
+      if (down.size) { drag = grip(true); return; }   // one finger of two is still down: it drags on
+      const click = !drag.moved && e.type === "pointerup";
       drag = null; this.dragging = false; this.canvas.classList.remove("dragging");
-    });
-    addEventListener("mousemove", e => {
-      if (!drag) return;
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) { if (!drag.moved && opts.onPan) opts.onPan(); drag.moved = true; }
-      this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.draw();
-    });
+      if (click) {
+        if (e.pointerType === "touch") hover(e);   // a finger doesn't hover first: what it lifts off is what it clicks
+        const { x: mx, y: my } = spot(e), was = this.clickAt, t0 = tapped.at;
+        const net = this.hoverNet;   // the belt or pipe lit up under the cursor: that's what is clicked
+        const aim = this.aim && Math.hypot(this.aim.x - mx, this.aim.y - my) < 16 && this.aim;   // the selection's arrow on the edge
+        const pl = net ? null : this.followableAt(mx, my);   // else a player or vehicle arrow, where it's drawn right now
+        const hp = net ? null : this.nearest(mx, my);   // the marker under the click, where it's drawn now
+        // the second click of a double click is on what the first one hit, whatever is under it by now (it moved on, or the click changed tabs)
+        const w = this.wanted, twice = (a, t) => a && pressAt - t < DBL_MS && Math.hypot(mx - a.x, my - a.y) < 6;
+        if (w && twice(spot(w.e), w.e.timeStamp)) w.twice = true;   // still loading: see take
+        else if (twice(was, t0) && was.key === tapped.key) tapAgain();
+        else if (aim) { this.goTo(aim.to, true); this.aimed = { x: mx, y: my, t: pressAt }; }   // over to what it points at
+        else if (twice(this.aimed, this.aimed?.t)) { if (tapped.h?.on()) tapped.h.frame?.(); }   // and a double click on it zooms there, as one on the thing itself does
+        else if (pl && (!hp || hp === pl || pl._d <= hp._d)) this.click(pl, e);   // unless another marker is nearer
+        else if (hp) this.click(hp, e);
+        else if (net) this.click({ net, tab: (Logistics.byId?.get(net)?.kind || "belt") + "s" }, e);
+        else if (!opts.onSpot?.(mx, my)) { this.wanted = null; this.unpick(); this.stopFollow(); if (opts.onClick) opts.onClick(null); }   // empty map: nothing is picked any more
+        this.clickAt = tapped.at !== t0 && tapped.key ? { x: mx, y: my, key: tapped.key } : null;   // what this click tapped, and where
+      }
+      if (e.pointerType === "touch") leave(true);   // a finger that's gone isn't hovering (its popup stays until the next touch)
+    };
+    this.canvas.addEventListener("pointerup", lift);
+    this.canvas.addEventListener("pointercancel", lift);
     this.canvas.addEventListener("contextmenu", e => { e.preventDefault(); hideCargoPop(); MapCtx.open(this, e.clientX, e.clientY); });
-    this.canvas.addEventListener("wheel", e => {
+    // the wheel zooms, and so does a pinch on a trackpad: ctrl + wheel in small steps (Chrome, Firefox) or gesture events (Safari)
+    const zoom = (e, s) => {
       this.anim = null;
+      if (this.following?.glide) this.following.glide.s1 = null;   // zooming by hand: following carries on, centred on the same thing at the new zoom
+      const { x, y } = spot(e), v = this.view;
+      s = Math.min(8, Math.max(0.04, s));
+      v.ox = x - (x - v.ox) * (s / v.s); v.oy = y - (y - v.oy) * (s / v.s); v.s = s; this.draw();
+    };
+    this.canvas.addEventListener("wheel", e => {
       e.preventDefault();
-      const r = this.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = this.view;
-      const s = Math.min(8, Math.max(0.04, v.s * Math.exp(-e.deltaY * 0.0015)));
-      v.ox = mx - (mx - v.ox) * (s / v.s); v.oy = my - (my - v.oy) * (s / v.s); v.s = s; this.draw();
+      zoom(e, this.view.s * Math.exp(-e.deltaY * (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 0.01 : 0.0015)));
     }, { passive: false });
-    this.canvas.addEventListener("mousemove", e => {
+    let pinch = 0;   // the zoom a Safari pinch started at
+    for (const type of ["gesturestart", "gesturechange", "gestureend"]) this.canvas.addEventListener(type, e => {
+      e.preventDefault();
+      if (down.size > 1) return;   // two fingers on the map itself are pinching it already
+      if (type !== "gesturechange") pinch = type === "gesturestart" ? this.view.s : 0;
+      else { zoom(e, (pinch ||= this.view.s / e.scale) * e.scale); if (drag) drag = grip(drag.moved); }   // (a pointer that's down as well holds the map as zoomed)
+    });
+    const hover = e => {   // what's under the pointer: its popup, its ring, its legend entry
       const r = this.canvas.getBoundingClientRect(), v = this.view;
       const ix = (e.clientX - r.left - v.ox) / v.s, iy = (e.clientY - r.top - v.oy) / v.s;
       this.mouseWorld = { x: WORLD.x0 + ix / IMG * (WORLD.x1 - WORLD.x0), y: WORLD.y0 + iy / IMG * (WORLD.y1 - WORLD.y0) };
@@ -895,11 +1048,16 @@ class MapView {
       }
       this.markLegend(sel);
       this.canvas.style.cursor = p || seg || tip ? "pointer" : "";
-    });
-    this.canvas.addEventListener("mouseleave", () => {
+    };
+    const leave = keepPop => {
       if (this.hoverNet) { this.hoverNet = null; opts.onNetHover && opts.onNetHover(null); }
       this.tipAt = null;
-      this.mouseWorld = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); } hideCargoPop(); });
+      this.mouseWorld = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); }
+      if (!keepPop) hideCargoPop();
+    };
+    // mouseout, not mouseleave: Chrome moves a finger's touch to the nearest thing that listens for the mouse, and without this
+    // one a touch on the map next to the legend would land on the legend
+    this.canvas.addEventListener("mouseout", () => leave());
     mapImg.addEventListener("load", () => this.draw());
     this.renderButtons();
     for (const src of SOURCES) src.attach(this);
@@ -964,7 +1122,10 @@ class MapView {
   // a shared source's points: skipped where the tab draws its own layer with that key
   setShared(key, pts) { if (!this.ownKeys.has(key) && this.layers.some(l => l.key === key)) this.setPoints(key, pts); }
   setPoints(key, pts) {
-    this.points[key] = pts.map(p => ({ ...p, layer: key, ip: worldToImg(p.x, p.y) }));
+    const ms = this.layers.find(l => l.key === key)?.glide, now = performance.now();
+    const old = ms && new Map((this.points[key] || []).map(p => [p.id, p]));   // gliding layers: each marker carries on from where it's drawn now
+    this.points[key] = pts.map(p => { const q = { ...p, layer: key, ip: worldToImg(p.x, p.y) }; if (ms) glideFrom(q, old.get(p.id), ms, now); return q; });
+    if (pts.length && (this.ownKeys.has(key) || !this.ownKeys.size)) this.readyAt ??= now;   // the tab has its data (see since)
     this.renderButtons();
     if (!this.fitted && this.canvas.clientWidth && this.framePoints().length) this.fit();
     this.draw();
@@ -1141,13 +1302,14 @@ class MapView {
     const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
     this.layoutLegend();
-    this.anim = null;
     // size changed (window resize, panel expanded/restored): keep showing the same area, scaled to the new size
-    const last = this.lastSize, v = this.view;
-    if (this.fitted && last && last.w && (last.w !== r.width || last.h !== r.height)) {
+    const last = this.lastSize, v = this.view, held = this.held, handed = this.handedAt && this.since(this.handedAt) < 3000;
+    if (!handed) this.anim = null;   // a tab that's still settling after it was opened doesn't stop a glide (goTo follows the size)
+    if (held && handed) this.keep();   // after a jump the map stays where it was on the screen
+    else if (this.fitted && last && last.w && (last.w !== r.width || last.h !== r.height)) {
       const cx = (last.w / 2 - v.ox) / v.s, cy = (last.h / 2 - v.oy) / v.s;
       // a view handed over from another tab keeps its zoom while the new tab's layout settles
-      if (!(this.handedAt && performance.now() - this.handedAt < 3000)) v.s *= Math.min(r.width / last.w, r.height / last.h);
+      if (!handed) v.s *= Math.min(r.width / last.w, r.height / last.h);
       v.ox = r.width / 2 - cx * v.s; v.oy = r.height / 2 - cy * v.s;
     }
     this.lastSize = { w: r.width, h: r.height };
@@ -1164,19 +1326,20 @@ class MapView {
     this.goTo({ s, ox: r.width / 2 - (x0 + x1) / 2 * s, oy: r.height / 2 - (y0 + y1) / 2 * s }, animate);
   }
   // move the view to t = { s, ox, oy }; animate: glide there (~0.35 s, zoom eased in log scale so it feels even).
-  // Any drag, scroll or resize cancels a glide in progress. The view object is updated in place (others hold it).
+  // Any drag, scroll or resize cancels a glide in progress, and moving the view any other way stops following. The view object is updated in place (others hold it).
   goTo(t, animate) {
+    this.stopFollow();   // any other move of the view ends following
     const v = this.view, r = this.canvas.getBoundingClientRect();
     if (!animate || !r.width) { this.anim = null; Object.assign(v, t); this.draw(); return; }
-    const W = r.width / 2, H = r.height / 2, from = { ...v }, t0 = performance.now(), D = 350;
+    const W = r.width / 2, H = r.height / 2, from = { ...v }, t0 = performance.now(), D = VIEW_GLIDE_MS;
     const c0 = { x: (W - from.ox) / from.s, y: (H - from.oy) / from.s }, c1 = { x: (W - t.ox) / t.s, y: (H - t.oy) / t.s };
     const anim = this.anim = {};
     const step = now => {
       if (this.anim !== anim) return;
-      const k = 1 - (1 - Math.min(1, (now - t0) / D)) ** 3;
+      const k = viewGlideEase(Math.min(1, (now - t0) / D));
       const s = Math.exp(Math.log(from.s) + (Math.log(t.s) - Math.log(from.s)) * k);
       const cx = c0.x + (c1.x - c0.x) * k, cy = c0.y + (c1.y - c0.y) * k;
-      v.s = s; v.ox = W - cx * s; v.oy = H - cy * s;
+      v.s = s; v.ox = this.canvas.clientWidth / 2 - cx * s; v.oy = this.canvas.clientHeight / 2 - cy * s;
       this.paint();
       if (k < 1) requestAnimationFrame(step); else this.anim = null;
     };
@@ -1186,7 +1349,7 @@ class MapView {
   fit() {
     let pts = this.opts.fitTo ? this.opts.fitTo() : null;
     if (!pts || !pts.length) pts = this.framePoints().map(p => p.ip);
-    const glide = this.fitted;   // the very first framing is instant; later ones (Fit, filters) glide
+    const glide = this.fitted;   // the very first framing is instant; later ones (the Fit button, a double click) glide
     if (pts.length && this.canvas.clientWidth) { this.fitBox(pts, this.opts.fitTo ? 60 : 40, glide); this.fitted = true; } else this.fitWorld(glide);
     this.draw();
   }
@@ -1200,46 +1363,95 @@ class MapView {
     return true;
   }
   // a tab's one-time framing once its data has loaded: skipped if the map was opened on a spot from another tab
-  autoFit(how = () => this.fit()) { if (!this.handedOver) how(); }
+  autoFit(how = () => this.fit()) { this.readyAt ??= performance.now(); if (!this.handedOver) how(); }
   fitWorld(animate = false) { this.fitBox([{ x: 0, y: 0 }, { x: IMG, y: IMG }], 6, animate); }
   // player button (right of Whole map): each click centres on the next player — online first, then A-Z; right-click
   // goes back. After 30 s without a click it starts again from the first online player.
   nextPlayer(dir) {
     const list = Players.order(); if (!list.length) return;
-    const fresh = this.plAt && performance.now() - this.plAt < 30000;
+    const fresh = this.following?.id === this.plId || this.plAt && performance.now() - this.plAt < 30000;
     let i = fresh ? list.findIndex(p => p.ID === this.plId) : -1;
     i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
     this.plId = list[i].ID; this.plAt = performance.now();
-    this.locate(this.plId);
+    this.locate(this.plId, true);   // and keep the map on them
     this.playerButton();
   }
   playerButton() {
     const b = this.plBtn; if (!b) return;
     const list = Players.order(), on = list.filter(p => p.Online).length;
-    const cur = this.plAt && performance.now() - this.plAt < 30000 ? list.findIndex(p => p.ID === this.plId) : -1;
+    const fol = this.following?.id === this.plId, cur = fol || this.plAt && performance.now() - this.plAt < 30000 ? list.findIndex(p => p.ID === this.plId) : -1;
     const icon = '<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 15c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
-    const text = cur >= 0 ? `${esc(list[cur].Name)}${list[cur].Online ? "" : " (offline)"} <span class="n">${cur + 1}/${list.length}</span>`
-                          : `Players <span class="n">${on ? `${on} online` : list.length ? "offline" : "–"}</span>`;
-    const html = icon + text, title = !list.length ? "No players to show" :
-      `Centre on ${cur >= 0 && list.length > 1 ? "the next" : "a"} player (online first, then A–Z) · right-click: previous`;
+    // every label it can show is in it, one on top of the other: it stays as wide as the widest, so a change of label
+    // doesn't wrap the buttons onto another line and push the map down
+    const texts = [`Players <span class="n">${on ? `${on} online` : list.length ? "offline" : "–"}</span>`,
+      ...list.map((p, i) => `${esc(p.Name)}${p.Online ? "" : " (offline)"} <span class="n">${i + 1}/${list.length}</span>`)];
+    const html = icon + `<span class="t">${texts.map((t, i) => `<span${i === cur + 1 ? ' class="cur"' : ""}>${t}</span>`).join("")}</span>`, title = !list.length ? "No players to show" :
+      fol && cur >= 0 ? `Following ${list[cur].Name}: the map stays on them · click: follow the next player · drag the map or press Esc to stop` :
+      `Centre on ${cur >= 0 && list.length > 1 ? "the next" : "a"} player and follow them (online first, then A–Z) · right-click: previous`;
     // only when it changes: rebuilding the button under the mouse made clicks miss
     if (this.plHtml !== html) { b.innerHTML = html; this.plHtml = html; }
-    b.title = title; b.disabled = !list.length;
+    b.title = title; b.disabled = !list.length; b.classList.toggle("on", fol && cur >= 0);
     clearTimeout(this.plTimer);
-    if (cur >= 0) this.plTimer = setTimeout(() => this.playerButton(), 30000 - (performance.now() - this.plAt) + 50);   // back to "Players"
+    if (cur >= 0 && !fol) this.plTimer = setTimeout(() => this.playerButton(), 30000 - (performance.now() - this.plAt) + 50);   // back to "Players"
   }
-  // fly to a point and pulse it for a few seconds (turns its layer on if needed)
-  locate(id) {
+  // the player or vehicle arrow under (mx, my) (Vehicles draws its own vehicles): where it's drawn now, and a bit forgiving (up to 16 px)
+  // for small moving arrows
+  followableAt(mx, my) {
+    let best = null, bd = 16;
+    for (const k of ARROWS) if (this.isOn(k)) for (const p of this.points[k] || []) {
+      const s = this.toScreen(p.ip), d = Math.hypot(s.x - mx, s.y - my);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (best) best._d = bd;
+    return best;
+  }
+  // click on a player's arrow: no tab has a row for it, the Players button shows who's picked. It's the selection, ringed like any other,
+  // and a double click follows it; again: neither
+  pickMark(p) {
+    if (p.id == null) return;
+    const arrow = ARROWS.includes(p.layer);
+    tap("mark " + p.id, { on: () => (this.picked || arrow && this.following)?.id === p.id, clear: () => { this.stopFollow(); this.unpick(); },
+      frame: () => this.locate(p.id, arrow), pick: () => {
+        this.stopFollow(); this.opts.onClick?.(null);   // one selection at a time: the tab's own goes
+        this.picked = { id: p.id, layer: p.layer };
+        if (p.layer === "players") { this.plId = p.id; this.plAt = performance.now(); }
+        this.playerButton(); this.draw();
+      } });
+  }
+  // the tab selected something of its own: that's the selection now, and the map stops following whatever else it was on
+  unpick() { this.stopFollow(); if (this.picked) { this.picked = null; this.draw(); } }
+  // fly to a point; follow: and then stay on it as it moves (its layer is turned on if needed)
+  locate(id, follow) {
     const p = this.find(id); if (!p) return;
-    const l = this.layers.find(x => x.key === p.layer); if (!l.on) { l.on = true; this.renderButtons(); }
+    if (follow) this.setLayers({ [p.layer]: true });   // (what's only selected is drawn anyway: see crumbs)
     const r = this.canvas.getBoundingClientRect(), s = Math.max(1, this.view.s);
-    this.goTo({ s, ox: r.width / 2 - p.ip.x * s, oy: r.height / 2 - p.ip.y * s }, true);
-    this.focus = { id, until: performance.now() + 4000 };
-    const tick = () => { this.draw(); if (this.focus && performance.now() < this.focus.until) requestAnimationFrame(tick); else { this.focus = null; this.draw(); } };
-    requestAnimationFrame(tick);
-    this.canvas.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (follow && r.width) this.following = this.startFollow(p, r, s);
+    else this.goTo({ s, ox: r.width / 2 - p.ip.x * s, oy: r.height / 2 - p.ip.y * s }, true);
   }
-  highlight(id) { if (id !== this.hoverId) { this.hoverId = id; this.draw(); } }
+  // following: every paint puts the point at the centre of the view (stepFollow), starting with a short glide there
+  startFollow(p, r, s1) {
+    this.anim = null;
+    return { id: p.id, layer: p.layer, glide: this.newGlide(r, s1) };
+  }
+  // a glide onto the followed thing, from wherever the view is now. Its clock counts frame-to-frame time, at most ~2 frames per frame, so a slow
+  // frame right after the click (drawing the newly zoomed map) can't skip ahead and make the glide look like a jump
+  newGlide(r, s1) {
+    const v = this.view;
+    return { prev: null, elapsed: 0, s0: v.s, s1, cx0: (r.width / 2 - v.ox) / v.s, cy0: (r.height / 2 - v.oy) / v.s };
+  }
+  // the Vehicles tab's own vehicles aren't map points: follow one by asking where it is drawn (image px), gliding there like a followed player
+  followAt(id, pos, zoom) {
+    const r = this.canvas.getBoundingClientRect(); if (!r.width) return;
+    this.anim = null;
+    this.following = { id, pos, glide: this.newGlide(r, zoom && this.view.s < 0.6 ? 0.6 : null) };
+    this.draw();
+  }
+  stopFollow() {
+    if (!this.following) return;
+    this.following = null; this.playerButton();
+  }
+  // a row was hovered: ring its marker (or outline its belt / pipe network), as if it were hovered here
+  highlight(id, net = null) { if (id !== this.hoverId || net !== (this.hoverNet ?? null)) { this.hoverId = id; this.hoverNet = net; this.draw(); } }
   // rebuild the open hover popup in place (e.g. Power tab's 2s getPower refresh) without moving the mouse
   refreshHoverTip() {
     if (!this.tipAt || this.hoverId == null || cargoPop.style.display !== "block" || cargoPop.dataset.powerTile || cargoPop.dataset.clip) return;
@@ -1247,17 +1459,69 @@ class MapView {
     const tip = p.tip ? p.tip() : this.opts.tooltip ? this.opts.tooltip(p) : p.label && `<div class="row"><span>${esc(p.label)}</span></div>`;
     if (tip) { showPopAt(tip, this.tipAt.x, this.tipAt.y); if (this.goalNow()) this.popClear(this.tipAt.x, this.tipAt.y); }
   }
-  // emphasis: Map id -> ring colour; those points stand out and everything else fades (null clears it)
-  setEmphasis(m) { this.emphasis = m && m.size ? m : null; this.draw(); }
+  // emphasis: Map id -> ring colour, for what's selected (null clears it); preview: the same for what hovering shows, ringed faintly.
+  // Nothing else fades: that's opts.fade
+  setEmphasis(m, preview) { this.emphasis = m && m.size ? m : null; this.preview = preview && preview.size ? preview : null; this.draw(); }
+  // How anything on a map is picked out, a marker or something a tab draws itself: one ring around it, always this thick.
+  // Faint: it's only hovered (or what hovering shows); strong: it's selected; dashed: the map is following it
+  ring(s, rad, id, sel, color, label) {
+    const ctx = this.ctx, fol = id != null && this.following?.id === id;
+    ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.lineWidth = 2.5; ctx.globalAlpha = sel || fol ? 1 : 0.5; ctx.setLineDash(fol ? [6, 4] : []);
+    ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1; ctx.setLineDash([]);
+    if (ctx.strokeStyle === "#fa9549") this.rung.push({ x: s.x, y: s.y, sel: !!(sel || fol), label });   // (not what's ringed in a colour of its own: that goes with the selection)
+  }
+  // What's hovered or selected but out of view: an arrow on the edge of the map points to where it is (the nearest of it, if
+  // it's several things) with its name beside it, faint or strong like its ring. None while any of it is in view. A click on
+  // the selection's arrow goes there
+  edges(r) {
+    const ctx = this.ctx, cx = r.width / 2, cy = r.height / 2, m = 2, v = this.view;   // m: its tip is right at the edge
+    this.aim = null;
+    for (const sel of [false, true]) {
+      const t = this.rung.filter(o => o.sel === sel), d = o => Math.hypot(o.x - cx, o.y - cy);
+      if (!t.length || t.some(o => o.x >= 0 && o.y >= 0 && o.x <= r.width && o.y <= r.height)) continue;
+      const o = t.reduce((a, b) => d(a) <= d(b) ? a : b), dx = o.x - cx, dy = o.y - cy;
+      const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), x = cx + dx * k, y = cy + dy * k;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx)); ctx.globalAlpha = sel ? 1 : 0.5;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-21, -10); ctx.lineTo(-16, 0); ctx.lineTo(-21, 10); ctx.closePath();
+      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke(); ctx.fillStyle = "#fa9549"; ctx.fill(); ctx.restore();
+      if (o.label) this.tag(o.label, w => (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9) ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
+        : [Math.max(4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * 38], sel);
+      if (sel) this.aim = { x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y } };
+    }
+  }
+  // a name in a box: next to a hovered marker, or to an arrow on the edge. at(its width) -> [left, middle]
+  tag(text, at, strong) {
+    const ctx = this.ctx; ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(text).width, [x, y] = at(w + 12);
+    ctx.fillStyle = "rgba(13,16,19,.92)"; ctx.fillRect(x, y - 10, w + 12, 20);
+    ctx.strokeStyle = strong ? "#fa9549" : "rgba(250,149,73,.6)"; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - 9.5, w + 11, 19);
+    ctx.fillStyle = "#fff"; ctx.fillText(text, x + 6, y);
+  }
+  // the point of a belt or pipe network's lines nearest the middle of the view: it stands for the network there, as a ring does for a marker
+  netSpot(id, r) {
+    const v = this.view, ix = (r.width / 2 - v.ox) / v.s, iy = (r.height / 2 - v.oy) / v.s; let best = null, bd = Infinity;
+    for (const b of [...Logistics.belts, ...Logistics.pipes]) if (b.n === id) {
+      const ip = b.ip || (b.ip = b.pts.map(([x, y]) => worldToImg(x, y)));
+      for (let i = 0; i < ip.length; i++) {
+        const a = ip[i ? i - 1 : 0], c = ip[i], dx = c.x - a.x, dy = c.y - a.y, L = dx * dx + dy * dy;
+        const t = L ? Math.max(0, Math.min(1, ((ix - a.x) * dx + (iy - a.y) * dy) / L)) : 0, q = { x: a.x + t * dx, y: a.y + t * dy }, d = Math.hypot(ix - q.x, iy - q.y);
+        if (d < bd) { bd = d; best = q; }
+      }
+    }
+    return best && this.toScreen(best);
+  }
+  // is the pointer on what's drawn at this world spot (a station: they aren't markers)? It's ringed like a hovered marker
+  pointsAt(loc) { const g = this.goal; return !!g && g !== this.mouseWorld && g.x === loc.x && g.y === loc.y; }
   fitEmphasis() {
-    const pts = this.all(true).filter(p => this.emphasis?.has(p.id)).map(p => p.ip);
-    if (pts.length) this.fitBox(pts, 50, true);
+    const pts = this.all(false).filter(p => this.emphasis?.has(p.id));
+    if (pts.length === 1) this.locate(pts[0].id);
+    else if (pts.length) this.fitBox(pts.map(p => p.ip), 50, true);
   }
   toScreen(ip) { return { x: ip.x * this.view.s + this.view.ox, y: ip.y * this.view.s + this.view.oy }; }
   radius(l) { return (l.size || 4) * Math.max(0.55, Math.min(1.4, Math.sqrt(this.view.s / 0.5))); }
   nearest(mx, my) {
     let best = null, bd = 12;
-    for (const l of this.layers) if (l.on) for (const p of this.points[l.key] || []) {
+    for (const pts of [...this.layers.filter(l => l.on).map(l => this.points[l.key] || []), this.crumbs().map(c => c.p)]) for (const p of pts) {
       const s = this.toScreen(p.ip), d = Math.hypot(s.x - mx, s.y - my);
       if (d < bd) { bd = d; best = p; }
     }
@@ -1270,8 +1534,12 @@ class MapView {
   }
   paint() {
     const ctx = this.ctx, r = this.canvas.getBoundingClientRect(), v = this.view;
-    if (!r.width) return;
-    ctx.clearRect(0, 0, r.width, r.height);
+    if (!r.width) { this.moving = false; return; }
+    this.take();   // what a jump to this tab came for may be here by now
+    const now0 = this.lastPaint = performance.now();
+    const sliding = this.stepGlide(now0, r), settling = this.stepFollow(now0, r);   // markers slide to their latest spot; the view stays on what it follows
+    this.moving = sliding || settling;
+    ctx.clearRect(0, 0, r.width, r.height); this.rung = [];   // what gets a ring this frame (see edges)
     if (mapImg.complete && mapImg.naturalWidth) {
       ctx.imageSmoothingEnabled = v.s < 1;
       // only the part of the map image that's on screen: drawing all 8192 px scaled up fails (blank) when zoomed in
@@ -1296,49 +1564,39 @@ class MapView {
       this.pass = lf; try { under(); } finally { this.pass = null; }
     }
     const lgHit = (p, l) => lf.keys ? lf.keys.has(l.key) : l.legend === lf.set && (lf.st == null || this.pointSel(p)?.st === lf.st);
-    const bright = [];
-    const marked = [], emph = [], top = [];
+    const fade = p => this.opts.fade?.(p) ? 0.18 : 1;
+    const isSel = p => this.emphasis?.has(p.id) || this.picked?.id === p.id;
+    const ringed = p => isSel(p) || this.preview?.has(p.id) || this.following?.id === p.id;
+    const ring = (p, s, rad) => this.ring(s, rad + 4, p.id, isSel(p), this.emphasis?.get(p.id) || !isSel(p) && this.preview?.get(p.id), p.label || p.name);
+    const bright = [], marked = [], emph = [], top = [];
     for (const l of this.layers) {
       if (!l.on) continue;
       if (l.top) { for (const p of this.points[l.key] || []) if (!lf || lgHit(p, l)) top.push([p, this.toScreen(p.ip), l, Math.max(l.size, this.radius(l))]); continue; }   // never shrink below its size
       const rad = this.radius(l);
       for (const p of this.points[l.key] || []) {
         const s = this.toScreen(p.ip);
-        if (s.x < -10 || s.y < -10 || s.x > r.width + 10 || s.y > r.height + 10) continue;
-        if (p.id === this.hoverId || (this.focus && p.id === this.focus.id)) { marked.push([p, s, l, rad]); continue; }
+        if ((s.x < -10 || s.y < -10 || s.x > r.width + 10 || s.y > r.height + 10) && !ringed(p) && p.id !== this.hoverId) continue;   // (a ring out of view: see edges)
+        if (p.id === this.hoverId) { marked.push([p, s, l, rad]); continue; }
         if (lf) { if (lgHit(p, l)) bright.push([p, s, l, rad]); else this.mark(p, s, l, rad, 0.12); continue; }
-        if (this.emphasis?.has(p.id)) { emph.push([p, s, l, rad]); continue; }
-        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : this.emphasis ? 0.25 : this.hoverId || this.focus ? 0.6 : 1);
+        if (ringed(p)) { emph.push([p, s, l, rad]); continue; }
+        this.mark(p, s, l, rad, fade(p));
       }
+    }
+    for (const { p, l } of this.crumbs()) {   // what's selected in the other tabs, or here on a layer that's off
+      const e = [p, this.toScreen(p.ip), l, this.radius(l)];
+      if (p.id === this.hoverId) marked.push(e); else if (ringed(p)) emph.push(e); else this.mark(...e, lf ? 0.12 : 1);
     }
     for (const [p, s, l, rad] of bright) this.mark(p, s, l, rad + 0.8, 1);   // what the hovered legend entry stands for
-    for (const [p, s, l, rad] of emph) {   // emphasised points: full colour with a coloured ring, above the faded rest
-      ctx.strokeStyle = cssColor(this.emphasis.get(p.id)); ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(s.x, s.y, rad + 4, 0, Math.PI * 2); ctx.stroke();
-      this.mark(p, s, l, rad, 1);
-    }
-    for (const [p, s, l, rad] of marked) {   // highlighted on top, with a ring + label
-      const now = performance.now();
-      if (this.focus && p.id === this.focus.id) {
-        const t = (now % 1200) / 1200;
-        ctx.strokeStyle = `rgba(250,149,73,${1 - t})`; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(s.x, s.y, 10 + t * 24, 0, Math.PI * 2); ctx.stroke();
-      }
-      ctx.strokeStyle = "#fa9549"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(s.x, s.y, rad + 6, 0, Math.PI * 2); ctx.stroke();
-      this.mark(p, s, l, rad + 1.5, 1);
-      if (p.label) {
-        ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
-        const w = ctx.measureText(p.label).width;
-        ctx.fillStyle = "rgba(13,16,19,.92)"; ctx.fillRect(s.x + rad + 10, s.y - 10, w + 12, 20);
-        ctx.strokeStyle = "#fa9549"; ctx.lineWidth = 1; ctx.strokeRect(s.x + rad + 10.5, s.y - 9.5, w + 11, 19);
-        ctx.fillStyle = "#fff"; ctx.fillText(p.label, s.x + rad + 16, s.y);
-      }
+    for (const [p, s, l, rad] of emph) { ring(p, s, rad); this.mark(p, s, l, rad, 1); }   // above the rest
+    for (const [p, s, l, rad] of marked) {   // hovered: on top, with its label
+      ring(p, s, rad); this.mark(p, s, l, rad, 1);
+      if (p.label) this.tag(p.label, () => [s.x + rad + 10, s.y], isSel(p));
     }
     const placed = [];   // name labels already drawn this frame (they stack instead of overlapping)
     for (const [p, s, l, rad] of top) {   // e.g. players: above everything, full strength, name always shown
+      if (ringed(p) || p.id === this.hoverId) ring(p, s, l.shape === "player" ? rad * 1.9 : rad + 2);
       if (s.x < -60 || s.y < -20 || s.x > r.width + 20 || s.y > r.height + 20) continue;
-      this.mark(p, s, l, rad, 1);
+      this.mark(p, s, l, rad, fade(p));
       if (!p.name) continue;
       ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
       const w = ctx.measureText(p.name).width, x = s.x + rad + 6;
@@ -1356,7 +1614,59 @@ class MapView {
     // something is hovered: over every player who's on, how to get there from where they are
     const goal = this.goalNow();
     if (goal) for (const [p, s, l, rad] of top) if (l.key === "players" && !p.offline && p.id !== goal.id) this.drawWay(r, s, rad, wayTo(p, goal), placed);
+    // a network that's lit up counts as ringed (not the networks of a selected storage or pump: that's what is selected)
+    if (this.opts.logistics) for (const [id, sel] of [...[].concat(this.emphasis ? [] : this.opts.highlight?.() ?? []).map(id => [id, true]), [this.hoverNet, false]]) {
+      const s = id != null && this.netSpot(id, r); if (s) this.rung.push({ ...s, sel, label: Logistics.byId?.get(id)?.kind === "pipe" ? "Pipe network" : "Belt network" });
+    }
     this.drawCoords(r);
+    this.edges(r);
+    this.frames();
+  }
+  // markers on glide layers move along their way; true while any still has somewhere to go (so the map keeps repainting)
+  stepGlide(now, r) {
+    let moving = false;
+    for (const l of this.layers) if (l.glide) for (const p of this.points[l.key] || []) {
+      const g = p.gl; if (!g) continue;
+      const c = glideAt(g, now); p.ip.x = c.x; p.ip.y = c.y; p.rot = c.rot;
+      if (l.on && g.moves && now - g.t0 < g.ms && !moving) {   // only worth repainting while it's in view
+        const s = this.toScreen(p.ip); moving = s.x > -20 && s.y > -20 && s.x < r.width + 20 && s.y < r.height + 20;
+      }
+    }
+    return moving;
+  }
+  // repaint while something glides or the view is gliding onto what it follows (~30 fps when following, else ~15 fps: the
+  // markers crawl at map scale, and a busy map is slow to paint); stops by itself when all is still
+  frames() {
+    if (this.frameId || !this.moving) return;
+    this.frameId = requestAnimationFrame(t => {
+      this.frameId = null;
+      if (!this.moving || !this.canvas.clientWidth) return;
+      if (t - this.lastPaint < (this.following ? 30 : 60)) this.frames(); else this.paint();
+    });
+  }
+  // keep the view centred on the followed point (where it is drawn right now); true while the first glide onto it is running
+  stepFollow(now, r) {
+    const f = this.following; if (!f) return false;
+    let p;
+    if (f.pos) { p = { ip: f.pos() }; if (!p.ip) { this.stopFollow(); return false; } }   // a vehicle the Vehicles tab draws itself
+    else {
+      p = this.points[f.layer]?.find(q => q.id === f.id);
+      if (!p || !this.layers.find(l => l.key === f.layer)?.on) { this.stopFollow(); return false; }   // gone, or its layer was switched off
+    }
+    if (this.dragging) return false;
+    const v = this.view, g = f.glide;
+    if (g) {
+      if (g.prev == null) g.prev = now;   // first frame of the glide: still where the view was
+      else { g.elapsed += Math.min(34, Math.max(0, now - g.prev)); g.prev = now; }   // one frame moves the glide on by at most ~2 frames' worth (34 ms):
+    }                                                                              // a slow frame (drawing the newly zoomed map) can't skip ahead
+    const k = g && g.prev != null && g.elapsed > 0 ? viewGlideEase(Math.min(1, g.elapsed / VIEW_GLIDE_MS)) : g ? 0 : 1;
+    if (g) {
+      if (g.s1 != null) v.s = Math.exp(Math.log(g.s0) + (Math.log(g.s1) - Math.log(g.s0)) * k);   // zoom eased in log scale, like goTo
+      if (g.elapsed >= VIEW_GLIDE_MS) f.glide = null;
+    }
+    const cx = g ? g.cx0 + (p.ip.x - g.cx0) * k : p.ip.x, cy = g ? g.cy0 + (p.ip.y - g.cy0) * k : p.ip.y;
+    v.ox = r.width / 2 - cx * v.s; v.oy = r.height / 2 - cy * v.s;
+    return !!f.glide;
   }
   // move the popup to the side of the cursor where it covers the least of the players' bubbles
   popClear(cx, cy) {

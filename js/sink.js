@@ -53,7 +53,7 @@ const SinkTab = (() => {
   const saveUi = () => { try { localStorage.setItem("sk.ui", JSON.stringify(ui)); } catch {} };
   const FEED_COLOR = "#e5e7eb";
   let inited = false, framed = false, timers = [], chart, map, itemTable, sinkTable;
-  let res = null, dna = null, hist = null, data = null, rows = [], sel = null;   // sel = selected sink id
+  let res = null, dna = null, hist = null, data = null, rows = [], sel = null, selItem = null;   // the selected sink's id, or the selected item's name
 
   const itemCell = name => `<span class="with-icon">${icon(name, "icon sm")}${esc(name)}</span>`;
   const upTo = (v, split) => split ? `<span title="Some of it is split off to somewhere else on the way, so the sink gets less than this">≤ ${Sink.k(v)}</span>` : Sink.k(v);
@@ -122,7 +122,7 @@ const SinkTab = (() => {
         <div class="tile"><div class="t-label">Next coupon</div><div class="t-val">${Sink.dur(next)}</div>
           <div class="t-sub">${bar(s.Percent, SINK_COLOR)}${fmtNum(s.PointsToCoupon)} points to go${cost ? ` of ${Sink.k(cost)}` : ""}</div></div>
         <div class="tile"><div class="t-label">Coupons to print</div><div class="t-val">${fmtNum(s.NumCoupon)}</div><div class="t-sub">print them at any AWESOME Sink</div></div>
-        <div class="tile click${sel ? "" : " on"}" data-act="all" title="Show every sink"><div class="t-label">AWESOME Sinks</div><div class="t-val">${rows.length || "–"}</div>
+        <div class="tile click${sel || selItem ? "" : " on"}" data-act="all" title="Show every sink"><div class="t-label">AWESOME Sinks</div><div class="t-val">${rows.length || "–"}</div>
           <div class="t-sub">${rows.length ? `${on} powered${idle ? ` · <span class="warn-text">${idle} with nothing coming in</span>` : ""}` : "tracing belts…"}</div></div>
         <div class="tile"><div class="t-label">Points so far</div><div class="t-val">${Sink.k(s.TotalPoints)}</div>
           <div class="t-sub">DNA: ${dnaAvg ? `${Sink.k(dnaAvg)}/min · ` : ""}${fmtNum(dna?.PointsToCoupon)} to the next coupon</div></div>`;
@@ -164,19 +164,27 @@ const SinkTab = (() => {
     emphasize();
   }
   function sinkTip(r) { return Sink.tip(r, r.name); }
-  // the selected sink and the machines feeding it stand out on the map
+  // the selected sink and the machines feeding it (or the selected item: the machines making it and the sinks it goes to) are ringed on
+  // the map; the other sinks and machines fade (see fade below)
   function emphasize() {
     if (!map) return;
-    const r = sel && rows.find(x => x.id === sel);
-    if (!r) { map.setEmphasis(null); return; }
-    const em = new Map([[r.id, "#ffffff"]]);
-    for (const f of r.feeds) em.set(f.src, SINK_COLOR);
+    const r = sel && rows.find(x => x.id === sel), it = selItem && Sink.byItem(rows).find(i => i.item === selItem);
+    const em = new Map((it ? [...it.sinks] : r ? [r.id] : []).map(id => [id, it ? "#ffffff" : "#fa9549"]));   // the selected sink: orange, like anything selected
+    for (const src of it ? it.srcs : r ? r.feeds.map(f => f.src) : []) em.set(src, SINK_COLOR);
     map.setEmphasis(em);
   }
-  function pick(id) {
-    sel = sel === id ? null : id;
+  // one thing is selected at a time: a sink, an item, or nothing
+  function select(id, item = null) {
+    sel = id; selItem = item;
+    if (sel || selItem) map.unpick();
     render(); emphasize();
-    if (sel) map.fitEmphasis(); else map.fit();
+  }
+  function pick(id, fromMap = false) {
+    tap("sink " + id, { on: () => sel === id, clear: () => select(null), frame: () => map.fitEmphasis(),
+      pick: () => { select(id); if (fromMap) sinkTable.reveal(r => r.id === id); } });
+  }
+  function pickItem(item) {
+    tap("sunk " + item, { on: () => selItem === item, clear: () => select(null), frame: () => map.fitEmphasis(), pick: () => select(null, item) });
   }
 
   function init() {
@@ -208,7 +216,7 @@ const SinkTab = (() => {
         cell: r => `${r.srcs.size}<br><span class="muted sub">${esc([...r.recipes].join(", "))}</span>` },
       { key: "sinks", label: "Sinks", num: true, minW: 56, val: r => r.sinks.size, cell: r => r.sinks.size },
     ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.items", empty: "Nothing traced into the sinks.", onFilter: render,
-         rowAttrs: r => `data-item="${esc(r.item)}"` });
+         key: r => r.item, isSel: r => r.item === selItem, rowAttrs: r => `data-item="${esc(r.item)}" class="${r.item === selItem ? "sel" : ""}"` });
     sinkTable = new DataTable($("skSinks"), [
       { key: "name", label: "Sink", minW: 170, val: r => r.name, filter: { text: r => r.name },
         cell: r => `<span class="with-icon">${r.items[0] ? icon(r.items[0].item, "icon sm") : ""}${esc(r.name)}</span>` },
@@ -224,7 +232,7 @@ const SinkTab = (() => {
         filter: { value: r => r.on ? "Powered" : "No Power", noun: "", all: () => [{ value: "Powered" }, { value: "No Power" }], ord: true },
         cell: r => r.on ? `<span style="color:var(--ok)">Powered</span>` : `<span class="bad-text">No Power</span>` },
     ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.sinks", empty: "No AWESOME Sinks.", onFilter: render,
-         rowAttrs: r => `data-sink="${esc(r.id)}" class="${r.id === sel ? "sel" : ""}"` });
+         isSel: r => r.id === sel, rowAttrs: r => `data-sink="${esc(r.id)}" class="${r.id === sel ? "sel" : ""}"` });
     map = new MapView($("skMap"), {
       storeKey: "sk.map", layerMenu: true, world: { on: l => l.group === "Belts" || l.group === "Pipes" },
       // only the belts that end at a sink (their whole network, back to the machines)
@@ -232,16 +240,19 @@ const SinkTab = (() => {
         { key: "sinks", group: "Sinks", label: "AWESOME Sinks", color: SINK_COLOR, size: 6.5, shape: "drain", legend: "sinks" },
         { key: "feeds", group: "Sinks", label: "Machines feeding them", color: FEED_COLOR, size: 3.2 },
       ],
-      onClick: p => { if (p.layer === "sinks") pick(p.id); else { const s = [...(p.sinks || [])][0]; if (s) pick(s); } },
-      onHover: p => { for (const tr of $("skSinks").querySelectorAll("tr[data-sink]")) tr.classList.toggle("hl", !!p && (tr.dataset.sink === p.id || p.sinks?.has(tr.dataset.sink))); },
+      fade: p => !!map.emphasis && (p.layer === "sinks" || p.layer === "feeds") && !map.emphasis.has(p.id),
+      onClick: p => { if (!p) { if (sel || selItem) select(null); return; }   // empty map
+        const s = p.layer === "sinks" ? p.id : p.sinks?.has(sel) ? sel : [...(p.sinks || [])][0]; if (s) pick(s, true); return s; },
+      onHover: p => sinkTable.highlight(p && (r => r.id === p.id || p.sinks?.has(r.id))),
     });
-    $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink); });
+    onPick($("skSinks"), "tr[data-sink]", tr => pick(tr.dataset.sink));
+    onPick($("skItems"), "tr[data-item]", tr => pickItem(tr.dataset.item));
     $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); });
-    $("skSinks").addEventListener("mouseleave", () => map.highlight(null));
+    onLeave($("skSinks"), () => map.highlight(null));
     $("skItemClear").addEventListener("click", () => itemTable.clearFilters());
     $("skSinkClear").addEventListener("click", () => sinkTable.clearFilters());
     root.addEventListener("click", e => {
-      if (e.target.closest("[data-act=all]")) { e.preventDefault(); if (sel) pick(sel); return; }
+      if (e.target.closest("[data-act=all]")) { e.preventDefault(); if (sel || selItem) select(null); return; }
       const sb = e.target.closest("[data-g=range]");
       if (sb) { ui.range = +sb.dataset.v; saveUi(); render(); pollHistory(); }
     });

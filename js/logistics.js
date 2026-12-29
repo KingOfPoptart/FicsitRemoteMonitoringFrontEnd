@@ -12,7 +12,7 @@ function makeNetTab(kind) {
     try { return { ...d, ...JSON.parse(localStorage.getItem(P + ".ui") || "{}") }; } catch { return d; } })();
   const saveUi = () => { try { localStorage.setItem(P + ".ui", JSON.stringify(ui)); } catch {} };
   for (const k of ["open", "fill", "hl"]) if (!Array.isArray(ui[k])) ui[k] = [];
-  let table, stTable, map, picked = null, pickedSt = null, inited = false;
+  let table, stTable, map, inited = false;
 
   const net = nid => Logistics.byId?.get(nid);
   const myNets = () => Logistics.networks.filter(n => n.kind === kind);
@@ -64,34 +64,27 @@ function makeNetTab(kind) {
     return stNets.get(sid) || [];
   };
   const linkText = s => { const c = netsOf(s.id).length; return c ? `${c} ${noun}${c > 1 ? "s" : ""}` : ""; };
-  const linkedSt = () => new Set(picked ? net(picked)?.st || [] : []);
-  const linkedNets = () => new Set(pickedSt ? netsOf(pickedSt).map(n => n.id) : []);
+  // the one selection of this tab: { kind: "net" | "st" | "pump", id } or null. The tables, the map's rings, the networks
+  // it draws on top and what it fades all follow it.
+  let sel = null, onNet = new Set();   // onNet: the storage the selected network reaches
+  const isSel = (k, x) => sel?.kind === k && sel.id === x;
+  const pumpOf = pid => Logistics.headlift?.pumps.find(p => p.id === pid);
+  const selNets = () => new Set(!sel ? [] : sel.kind === "net" ? [sel.id] : sel.kind === "st" ? netsOf(sel.id).map(n => n.id) : [pumpOf(sel.id)?.n].filter(Boolean));
 
-  function emphasize() {   // on the map: the picked storage, or the picked network's storage, ringed; the rest fades
-    const ids = pickedSt ? [pickedSt] : picked ? [...linkedSt()] : [];
-    map.setEmphasis(ids.length ? new Map(ids.map(x => [x, "#fa9549"])) : null);
+  function emphasize() {   // on the map: the selected storage or pump is ringed (a network is drawn on top; storage it doesn't reach fades)
+    onNet = new Set(sel?.kind === "net" ? net(sel.id)?.st || [] : []);
+    map.setEmphasis(sel && sel.kind !== "net" ? new Map([[sel.id, "#fa9549"]]) : null);
   }
-  // select a network (row click or map click) or clear the selection (same one again, or id null).
-  // fromMap: it's already in view where it was clicked, so the map doesn't move.
-  function pick(nid, fromMap = false) {
-    const n0 = nid && net(nid);
-    if (n0 && n0.kind !== kind) return;   // a network of the other kind (can't happen: this map only draws its own)
-    picked = nid && picked !== nid ? nid : null; pickedSt = null;
+  function select(k, x) {
+    sel = k && { kind: k, id: x };
+    if (sel) map.unpick();
     emphasize(); render();
-    const n = picked && net(picked);
-    if (n) $(id("Store")).scrollTop = 0;   // its storage is pinned to the top of the other table
-    if (n) scrollRowIntoView($(id("Nets")).querySelector(`tr[data-net="${CSS.escape(n.id)}"]`));
-    if (fromMap) return;
-    if (n) map.fitBox([worldToImg(n.box[0], n.box[1]), worldToImg(n.box[2], n.box[3])], 60, true); else map.fit();
   }
-  // same for a storage: the map flies to it, its networks are drawn on top
-  function pickStorage(sid, fromMap = false) {
-    pickedSt = sid && pickedSt !== sid ? sid : null; picked = null;
-    emphasize(); render();
-    if (pickedSt) $(id("Nets")).scrollTop = 0;
-    if (pickedSt) scrollRowIntoView($(id("Store")).querySelector(`tr[data-st="${CSS.escape(pickedSt)}"]`));
-    if (fromMap) return;
-    if (pickedSt) map.locate(pickedSt); else map.fit();
+  function pick(k, x, fromMap = false) {
+    tap(k + x, { on: () => isSel(k, x), clear: () => select(null),
+      pick: () => { select(k, x); if (!fromMap) return;
+        if (k === "pump") $(id("Side")).querySelector(".hb.on")?.scrollIntoView({ block: "nearest" }); else (k === "net" ? table : stTable).reveal(r => r.id === x); },
+      frame: () => { const n = k === "net" && net(x); if (n) map.fitBox([worldToImg(n.box[0], n.box[1]), worldToImg(n.box[2], n.box[3])], 60, true); else map.locate(x); } });
   }
 
   function tiles(nets, list) {
@@ -135,16 +128,17 @@ function makeNetTab(kind) {
       if (n) rows.push({ value: n, text: `<b>${fmtNum(n)}</b>`, color: BELT_COLOR[t], label: `<span class="with-icon"><i class="sw-lift" style="background:${BELT_COLOR[t]}"></i>Mk.${t} lifts</span>` }); }
     hbars($(id("Tiers")), rows);
     if (BELT) return;
-    // pumps: each one's head-lift gauge (how hard it's pushing, of where its flow stops) and flow; click = show it on the map
-    const pumps = (Logistics.headlift?.pumps || []).filter(p => !p.valve && (!picked || p.n === picked))
+    // pumps: each one's head-lift gauge (how hard it's pushing, of where its flow stops) and flow
+    const picked = sel?.kind === "net";
+    const pumps = (Logistics.headlift?.pumps || []).filter(p => !p.valve && (!picked || p.n === sel.id))
       .sort((a, b) => (b.hl || 0) / (b.max || 1) - (a.hl || 0) / (a.max || 1) || b.flow - a.flow);
-    $(id("Side")).innerHTML = pumps.map(p => { const f = p.max ? Math.min(1, (p.hl || 0) / p.max) : 0;
+    setRows($(id("Side")), pumps.length ? pumps.map(p => { const f = p.max ? Math.min(1, (p.hl || 0) / p.max) : 0;
       const col = !p.on ? "var(--bad)" : PIPE_COLOR[1];   // past its design isn't a warning: a full, backed-up line reads its max too
-      return `<div class="hb click" data-pump="${esc(p.id)}" title="${esc(p.name)} · ${p.on ? `pushing ${fmtNum(p.hl, 1)} m of ${fmtNum(p.design)} m design (flow stops at ${fmtNum(p.max)} m)` : "no power"} · click to show it on the map">
+      return { key: p.id, html: `<div class="hb click${isSel("pump", p.id) ? " on" : ""}" data-pump="${esc(p.id)}" title="${esc(p.name)} · ${p.on ? `pushing ${fmtNum(p.hl, 1)} m of ${fmtNum(p.design)} m design (flow stops at ${fmtNum(p.max)} m)` : "no power"} · click to select, double-click to zoom to it">
         <div class="hb-label"><span class="with-icon">${icon(p.fluid || p.name, "icon sm")}${esc(p.name.replace("Pipeline Pump ", "Pump "))}</span></div>
         <div class="hb-track"><i style="width:${f * 100}%;background:${col}"></i></div>
-        <div class="hb-val"><b>${p.on ? fmtNum(p.hl, 1) : "off"}</b> <span class="muted">/ ${fmtNum(p.design)} m · ${fmtRate(p.flow || 0)} m³/min</span></div></div>`; }).join("")
-      || `<div class="muted">${Logistics.headlift ? (picked ? "No pumps on this network." : "No pumps.") : "Pumps need the newer FRM build."}</div>`;
+        <div class="hb-val"><b>${p.on ? fmtNum(p.hl, 1) : "off"}</b> <span class="muted">/ ${fmtNum(p.design)} m · ${fmtRate(p.flow || 0)} m³/min</span></div></div>` }; })
+      : [{ key: "none", html: `<div class="muted">${Logistics.headlift ? (picked ? "No pumps on this network." : "No pumps.") : "Pumps need the newer FRM build."}</div>` }]);
     $(id("SideHint")).textContent = pumps.length ? "head lift now / design · flow" : "";
   }
 
@@ -156,9 +150,9 @@ function makeNetTab(kind) {
     if (nets.length) table.render(nets);
     if (Storage.loaded) stTable.render(list);
     $(id("Clear")).disabled = !table.hasFilters();
-    $(id("Count")).textContent = `${table.filtered.length} of ${nets.length}` + (pickedSt ? ` · ${linkedNets().size} into the selected storage` : "");
+    $(id("Count")).textContent = `${table.filtered.length} of ${nets.length}` + (sel?.kind === "st" ? ` · ${selNets().size} into the selected storage` : "");
     $(id("StClear")).disabled = !stTable.hasFilters();
-    $(id("StCount")).textContent = `${stTable.filtered.length} of ${list.length}` + (picked ? ` · ${linkedSt().size} on the selected network` : "");
+    $(id("StCount")).textContent = `${stTable.filtered.length} of ${list.length}` + (sel?.kind === "net" ? ` · ${onNet.size} on the selected network` : "");
     const open = nets.reduce((a, n) => a + n.open, 0), full = list.filter(s => fillOf(s) === "Full").length;
     const hl = !BELT && Logistics.headlift, probs = hl ? hl.runs.filter(r => r.sev !== "ok").length + hl.pumps.filter(p => p.sev !== "ok").length : 0;
     const hlBad = hl && (hl.runs.some(r => r.sev === "bad") || hl.pumps.some(p => p.sev === "bad"));
@@ -215,9 +209,8 @@ function makeNetTab(kind) {
                   all: () => HL_VALUES.map(v => ({ value: v, label: `<i class="sw" style="background:${{ "Too high": "var(--bad)", "Near limit": "var(--warn)", OK: "var(--ok)" }[v]}"></i> ${v}` })), ord: true },
         cell: r => !Logistics.headlift ? `<span class="muted">?</span>` : r.hl === "bad" ? `<span class="bad-text">Too high</span>` : r.hl === "warn" ? `<span class="warn-text">Near limit</span>` : `<span class="muted">OK</span>` }]),
     ];
-    table = new DataTable($(id("Nets")), cols, { sortKey: "len", dir: -1, storeKey: P + ".sort", onFilter: () => { render(); map.fit(); },
-         pin: r => pickedSt && linkedNets().has(r.id) ? 0 : 1,
-         rowAttrs: r => `data-net="${esc(r.id)}" class="${r.id === picked ? "sel" : pickedSt && linkedNets().has(r.id) ? "link" : ""}"` });
+    table = new DataTable($(id("Nets")), cols, { sortKey: "len", dir: -1, storeKey: P + ".sort", onFilter: () => render(),
+         isSel: r => isSel("net", r.id), rowAttrs: r => `data-net="${esc(r.id)}" class="${isSel("net", r.id) ? "sel" : ""}"` });
     stTable = new DataTable($(id("Store")), [
       { key: "type", label: BELT ? "Storage" : "Buffer", minW: 150, val: r => STORAGE_ORDER.indexOf(r.type) + 1 || 99,
         filter: { value: r => r.type, noun: "types", label: v => icon(STORAGE_TYPES[Object.keys(STORAGE_TYPES).find(k => STORAGE_TYPES[k][0] === v)]?.[3] || v, "icon sm") + esc(v),
@@ -241,28 +234,25 @@ function makeNetTab(kind) {
         filter: { value: r => netsOf(r.id).length ? "Connected" : "Not connected", noun: "", all: () => ["Connected", "Not connected"].map(v => ({ value: v })), ord: true },
         cell: r => linkText(r) || `<span class="muted">none found</span>` },
     ], { sortKey: "type", dir: 1, storeKey: P + ".st", empty: BELT ? "No storage found." : "No fluid buffers found.",
-         onFilter: () => { Storage.push(map); render(); map.fit(); },   // storage points are pushed to the map, not drawn live
-         pin: r => picked && linkedSt().has(r.id) ? 0 : 1,
-         rowAttrs: r => `data-st="${esc(r.id)}" class="${r.id === pickedSt ? "sel" : picked && linkedSt().has(r.id) ? "link" : ""}"` });
+         onFilter: () => { Storage.push(map); render(); },   // storage points are pushed to the map, not drawn live
+         isSel: r => isSel("st", r.id), rowAttrs: r => `data-st="${esc(r.id)}" class="${isSel("st", r.id) ? "sel" : ""}"` });
     map = new MapView($(id("Map")), {
       storeKey: P + ".map", layerMenu: true, layers: [],
       // on to start with: this tab's belts or pipes and the storage on its side (the rest is in the Layers menu)
       world: { on: l => l.group === (BELT ? "Belts" : "Pipes") || (l.key.startsWith("st:") && (storageKind(l.label) === "fluid") !== BELT) },
       logistics: b => { const n = net(b.n); return !n || n.kind !== kind || passes(n); },   // the map follows both tables' filters
       storage: s => !mine(s) || stPasses(s),
-      highlight: () => picked || (pickedSt ? [...linkedNets()] : null),
-      onNetClick: nid => { if (nid) pick(nid, true); else if (picked) pick(null, true); else if (pickedSt) pickStorage(null, true); },   // empty map = clear
-      onClick: p => { if (p.storage) pickStorage(p.storage, true); else if (p.net && net(p.net)) pick(p.net, true); else if (p.pump?.n) pick(p.pump.n, true); },
-      onNetHover: nid => {   // map hover -> the row lights up and scrolls into view
-        for (const tr of $(id("Nets")).querySelectorAll("tr.hl")) tr.classList.remove("hl");
-        const tr = nid && $(id("Nets")).querySelector(`tr[data-net="${CSS.escape(nid)}"]`);
-        if (tr) { tr.classList.add("hl"); scrollRowIntoView(tr); }
-      },
-      onHover: p => {
-        for (const tr of $(id("Store")).querySelectorAll("tr.hl")) tr.classList.remove("hl");
-        const tr = p?.storage && $(id("Store")).querySelector(`tr[data-st="${CSS.escape(p.storage)}"]`);
-        if (tr) { tr.classList.add("hl"); scrollRowIntoView(tr); }
-      },
+      highlight: () => [...selNets()],
+      // a network is selected: storage, pumps and head lift warnings that aren't on it fade
+      fade: p => sel?.kind === "net" && (p.storage ? !onNet.has(p.storage) : p.pump ? p.pump.n !== sel.id : !!p.net && p.net !== sel.id),
+      onNetClick: nid => pick("net", nid, true),
+      onClick: p => { if (!p) { if (sel) select(null); }   // empty map
+        else if (p.storage && stTable.rows?.some(r => r.id === p.storage)) pick("st", p.storage, true);
+        else if (p.pump && !BELT) pick("pump", p.pump.id, true); else if (net(p.net)?.kind === kind) pick("net", p.net, true); else return false;
+        return true; },
+      onNetHover: nid => table.highlight(nid && (r => r.id === nid)),   // map hover -> its row lights up
+      onHover: p => { stTable.highlight(p?.storage && (r => r.id === p.storage));
+        for (const b of root.querySelectorAll("[data-pump]")) b.classList.toggle("hl", b.dataset.pump === p?.id); },
       // Fit frames what the two tables show
       fitTo: () => [...myNets().filter(n => passes(n)).flatMap(n => [worldToImg(n.box[0], n.box[1]), worldToImg(n.box[2], n.box[3])]),
                     ...myStorage().filter(stPasses).map(s => worldToImg(s.loc.x, s.loc.y))],
@@ -274,12 +264,15 @@ function makeNetTab(kind) {
       if (e.target.closest("[data-open]")) { table.setFilter("open", ui.open.length ? [] : ["Has open ends"]); return; }
       if (e.target.closest("[data-hl]")) { table.setFilter("hl", ui.hl.length ? [] : HL_PROBLEMS); return; }
       const f = e.target.closest("[data-fill]"); if (f) { const want = f.dataset.fill; stTable.setFilter("fill", ui.fill.length === 1 && ui.fill[0] === want ? [] : [want]); return; }
-      const pu = e.target.closest("[data-pump]"); if (pu) { map.locate(pu.dataset.pump); return; }
-      const tr = e.target.closest("tr[data-net]"); if (tr) { pick(tr.dataset.net); return; }
-      const st = e.target.closest("tr[data-st]"); if (st) pickStorage(st.dataset.st);
     });
+    const ROWS = "tr[data-net], tr[data-st], [data-pump]";
+    onPick(root, ROWS, ({ dataset: d }) => d.net ? pick("net", d.net) : d.st ? pick("st", d.st) : pick("pump", d.pump));
+    for (const el of [table.el, stTable.el, $(id("Side"))]) if (el) {   // hovering a row picks it out on the map
+      el.addEventListener("mousemove", e => { const d = e.target.closest(ROWS)?.dataset; map.highlight(d?.st || d?.pump || null, d?.net || null); });
+      onLeave(el, () => map.highlight(null));
+    }
     Logistics.listeners.add(() => { if (activeTab === tabName) { emphasize(); render(); } });   // a network's storage list can change
-    Storage.listeners.add(() => { if (activeTab === tabName) render(); });
+    Storage.listeners.add(() => { if (activeTab === tabName) { emphasize(); render(); } });
     inited = true;
   }
 

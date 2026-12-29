@@ -22,13 +22,12 @@ const Production = (() => {
 
   let machines = [], items = new Map(), loaded = false, timer = null;
   let recipes = [], recipeTimer = null;   // machine recipes from FRM getRecipes (Unlocked needs FRM 1.5.5+)
-  let selected = "";   // the item clicked in the Items table (details + highlighted machines); "" = none
+  let selected = "";   // the item picked in the Items table (details + highlighted machines); "" = none
   const ui = (() => { const d = { mode: "all", range: 60, bld: [], st: [], items: [], q: "" };
     try { return { ...d, ...JSON.parse(localStorage.getItem("pt.ui") || "{}") }; } catch { return d; } })();
   const saveUi = () => { try { localStorage.setItem("pt.ui", JSON.stringify(ui)); } catch {} };
   let itemTable, machineTable, chart, map, selMachine = null;
-  let focusItem = null;   // item clicked in the Items table: its machines are highlighted (click again to clear)
-  const relation = m => !focusItem ? null : m.outputs.some(o => o.name === focusItem) ? "make" : m.inputs.some(i => i.name === focusItem) ? "use" : null;
+  const relation = m => !selected ? null : m.outputs.some(o => o.name === selected) ? "make" : m.inputs.some(i => i.name === selected) ? "use" : null;
   // every production machine / extractor in the game, for the Building filter (ones you haven't built are greyed out)
   const GAME_BUILDINGS = ["Smelter", "Foundry", "Constructor", "Assembler", "Manufacturer", "Refinery", "Packager", "Blender",
     "Particle Accelerator", "Converter", "Quantum Encoder", "Miner Mk.1", "Miner Mk.2", "Miner Mk.3", "Water Extractor",
@@ -230,11 +229,11 @@ const Production = (() => {
     const q = ui.q.trim().toLowerCase();
     return [...items.values()].filter(it =>
       (ui.mode === "all" || (ui.mode === "short" && it.net < -Math.max(0.01, it.prod * 0.015)) || (ui.mode === "fluid" && it.fluid) || (ui.mode === "solid" && !it.fluid))
-      && (!q || it.name.toLowerCase().includes(q)));
+      && (!q || it.name.toLowerCase().includes(q)) || it.name === selected);
   }
   function visibleMachines() {
     const q = ui.q.trim().toLowerCase();
-    return machines.filter(m => (!q || [m.building, m.recipe, ...m.outputs.map(o => o.name), ...m.inputs.map(i => i.name)].some(s => s.toLowerCase().includes(q))));
+    return machines.filter(m => m.id === selMachine || (!q || [m.building, m.recipe, ...m.outputs.map(o => o.name), ...m.inputs.map(i => i.name)].some(s => s.toLowerCase().includes(q))));
   }
 
   // Summary tiles double as filters: clicking a tile (or a count inside one) filters or sorts the tables below;
@@ -248,7 +247,7 @@ const Production = (() => {
                                    run: on => { machineTable.sort = on ? { key: "status", dir: 1 } : { key, dir }; } });
   const TILE_ACTS = {
     // "Machines" is a reset, so it's never shown as active
-    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; ui.mode = "all"; pollHistory(); } },
+    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; selMachine = null; ui.mode = "all"; pollHistory(); } },
     production: bldAct(false), extractors: bldAct(true),
     working: statusAct(() => WORKING), partial: statusAct(() => ["partial"]), backed: statusAct(() => ["backed"]),
     stopped: statusAct(() => STOPPED),
@@ -262,7 +261,6 @@ const Production = (() => {
     if (act === "all") machineTable.sort = { key: "status", dir: 1 };
     saveUi(); render();
     $(act === "short" ? "pItems" : "pMachines").scrollTop = 0;
-    if (!["short", "eff", "mw"].includes(act)) map.fit();   // frame the machines the filter left on the map
   }
   const tileOn = act => TILE_ACTS[act].on() ? " on" : "";
   const tl = (act, text, title) => `<span class="tl${tileOn(act)}" data-act="${act}" title="${esc(title)}">${text}</span>`;
@@ -360,15 +358,15 @@ const Production = (() => {
     if (!loaded) return;
     renderTiles(); renderChips();
     itemTable.render(visibleItems());
-    machineTable.body.classList.toggle("focus", !!focusItem);
+    machineTable.body.classList.toggle("focus", !!selected);
     machineTable.render(visibleMachines());
     const vm = machineTable.filtered;   // after the column filters: what the map shows
     $("pItemCount").textContent = `${itemTable.filtered.length} of ${items.size}`;
     $("pItemClear").disabled = !itemTable.hasFilters();
-    $("pClear").disabled = !(machineTable.hasFilters() || focusItem);
+    $("pClear").disabled = !(machineTable.hasFilters() || selected || selMachine);
     const mk = vm.filter(m => relation(m) === "make").length, us = vm.filter(m => relation(m) === "use").length;
     $("pMachCount").textContent = `${vm.length} of ${machines.length}`;
-    $("pFocus").innerHTML = focusItem ? `<span class="key make"></span>${mk} make · <span class="key use"></span>${us} use ${icon(focusItem, "icon sm")}<b>${esc(focusItem)}</b>
+    $("pFocus").innerHTML = selected ? `<span class="key make"></span>${mk} make · <span class="key use"></span>${us} use ${icon(selected, "icon sm")}<b>${esc(selected)}</b>
       <span class="muted">— listed first and highlighted on the map</span> <button class="b" id="pUnfocus">Clear highlight</button>` : "";
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
     for (const m of vm) if (m.loc) {
@@ -380,20 +378,29 @@ const Production = (() => {
     // the map follows the search and the Machines table's filters: say so when they hide machines
     const all = machines.filter(m => m.loc).length, shown = vm.filter(m => m.loc).length;
     map.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} machines: the search and the Machines table's filters hide the rest <button class="b">Show all</button>` : "",
-      () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); map.fit(); });
-    map.setEmphasis(focusItem ? new Map(vm.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])) : null);
+      () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); });
+    emphasize();
     renderDetail();
   }
 
-  // clicking an item row selects it (details, history) and highlights its machines; clicking it again clears
-  // all of that, including the row's own highlight, and the map zooms back out to every machine shown
-  function focus(name) {
-    const off = selected === name;
-    selected = focusItem = off ? "" : name;
-    render(); pollHistory();
-    if (off) map.fit(); else { map.fitEmphasis(); $("pMachines").scrollTop = 0; }
+  // on the map: the selected machine, or the machines that make (blue) and use (orange) the selected item, ringed
+  function emphasize() {
+    map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]])
+      : selected && new Map(machineTable.filtered.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])));
   }
-  function unfocus() { if (selected) focus(selected); }
+  // one thing is selected at a time: an item (its details, history and machines), a machine, or nothing
+  function select(kind, id) {
+    const item = selected;
+    selected = kind === "item" ? id : ""; selMachine = kind === "machine" ? id : null;
+    if (kind) map.unpick();
+    render();
+    if (selected !== item) pollHistory();
+    if (selected) $("pMachines").scrollTop = 0;   // its machines are listed first
+  }
+  function pick(kind, id, fromMap = false) {
+    tap(kind + " " + id, { on: () => (kind === "item" ? selected : selMachine) === id, clear: () => select(null), frame: () => map.fitEmphasis(),
+      pick: () => { select(kind, id); if (fromMap) machineTable.reveal(m => m.id === id); } });
+  }
 
   // machine hover: a clear title (building, recipe, status) and labelled rows. Extractors also say what they took out
   // lately (server.py averages each one over the last 10 / 60 minutes), the most they can at this clock, what's unused,
@@ -482,7 +489,7 @@ const Production = (() => {
       <div class="pgrid">
         <div class="pcol">
           <section class="card p-items"><div class="card-head"><h2>Items</h2><span class="hint" id="pItemCount"></span>
-            <span class="hint">per minute, fluids in m³ · click an item for its details and machines</span>
+            <span class="hint">per minute, fluids in m³ · click an item for its details and machines, double-click to zoom to them</span>
             <button class="b" id="pItemClear">Clear filters</button></div>
             <div class="table-wrap dtw" id="pItems"></div></section>
           <section class="card p-mach"><div class="card-head"><h2>Machines</h2><span class="hint" id="pMachCount"></span>
@@ -508,7 +515,7 @@ const Production = (() => {
         val: r => r.maxProd, cell: r => r.maxProd ? `${rateCell(r.maxProd, r.name)}<br><span class="muted sub">${pct(r.prod / r.maxProd * 100)} in use</span>` : `<span class="muted">–</span>` },
       { key: "np", label: "Producers", minW: 90, filter: { value: r => count(r.producers) ? "Made" : "Not made", noun: "", all: () => [{ value: "Made" }, { value: "Not made" }] }, title: "Number of machines making it", num: true, val: r => count(r.producers), cell: r => count(r.producers) || `<span class="muted">0</span>` },
       { key: "nc", label: "Consumers", minW: 94, filter: { value: r => count(r.consumers) ? "Used" : "Not used", noun: "", all: () => [{ value: "Used" }, { value: "Not used" }] }, title: "Number of machines and generators using it", num: true, val: r => count(r.consumers), cell: r => count(r.consumers) || `<span class="muted">0</span>` },
-    ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", onFilter: () => render(), rowAttrs: r => `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}"` });
+    ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", onFilter: () => render(), key: r => r.name, isSel: r => r.name === selected, rowAttrs: r => `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}"` });
 
     machineTable = new DataTable($("pMachines"), [
       { key: "building", label: "Building", minW: 128, val: r => r.building,
@@ -530,20 +537,20 @@ const Production = (() => {
       { key: "clock", label: "Clock", minW: 62, filter: { value: r => pct(r.clock), noun: "" }, num: true, title: "Clock speed · power shards · Somersloops", val: r => r.clock,
         cell: r => `${pct(r.clock)}${r.shards ? `<br><span class="muted sub" title="Power shards">◆${r.shards}</span>` : ""}${r.sloops ? ` <span class="muted sub" title="Somersloops">✦${r.sloops}</span>` : ""}` },
       { key: "mw", label: "MW", minW: 58, num: true, title: "Power draw now (max)", val: r => r.mw, cell: r => `${fmtNum(r.mw, 1)}<br><span class="muted sub">max ${fmtNum(r.maxMw, 1)}</span>` },
-    ], { sortKey: "status", storeKey: "pt.machSort", virtual: true, onFilter: () => { render(); map.fit(); }, rowAttrs: r => `data-mid="${esc(r.id)}" class="${r.id === selMachine ? "sel" : ""}${relation(r) ? " rel-" + relation(r) : ""}"`,
+    ], { sortKey: "status", storeKey: "pt.machSort", virtual: true, onFilter: () => render(), isSel: r => r.id === selMachine, rowAttrs: r => `data-mid="${esc(r.id)}" class="${r.id === selMachine ? "sel" : ""}${relation(r) ? " rel-" + relation(r) : ""}"`,
          pin: r => relation(r) ? 0 : 1 });   // the clicked item's machines first, keeping the column sort among them
 
 
 
     chart = new LineChart($("pChart"), { height: 150, fill: true });
-    const hl = id => { for (const tr of $("pMachines").querySelectorAll("tr[data-mid]")) tr.classList.toggle("hl", tr.dataset.mid === id); };
     map = new MapView($("pMap"), {
       // one layer per machine type (with its icon) so the dropdown can show/hide each; markers stay coloured by status
       storeKey: "pt.map2", layerMenu: true, logistics: b => b.p,   // belts and pipes on production lines
       world: { replaces: ["machines"], on: l => l.group === "Belts" || l.group === "Pipes" },   // its machines (per type) instead of the shared dots
       layers: [...GAME_BUILDINGS, "Other"].map(b => ({ key: "b:" + b, group: "Machines", label: b, color: "var(--ok)", size: 4, legend: "machines", swatchHtml: b === "Other" ? "" : icon(b, "icon sm") })),
       tooltip: p => { const m = machines.find(x => x.id === p.id); return m ? machinePop(m) : ""; },
-      onHover: p => { if (p) machineTable.reveal(r => r.id === p.id); hl(p && p.id); },
+      onHover: p => machineTable.highlight(p && (r => r.id === p.id)),
+      onClick: p => { if (!p) { if (selected || selMachine) select(null); } else if (machines.some(m => m.id === p.id)) return pick("machine", p.id, true), true; },   // empty map: nothing; a machine: its row, on this map or not (a filter hides it)
     });
 
     $("pSearch").addEventListener("input", e => { ui.q = e.target.value; saveUi(); render(); });
@@ -554,17 +561,14 @@ const Production = (() => {
         const g = c.dataset.g, v = c.dataset.v;
         if (g === "mode") ui.mode = v;
         else if (g === "range") { ui.range = +v; pollHistory(); }
-        else if (g === "view") { ui.st = [...statusViews().find(o => o.v === v).st]; map.fit(); }
+        else if (g === "view") ui.st = [...statusViews().find(o => o.v === v).st];
         saveUi(); render(); return;
       }
-      if (e.target.closest("#pClear")) { machineTable.clearFilters(); if (selected) unfocus(); return; }
+      if (e.target.closest("#pClear")) { machineTable.clearFilters(); if (selected || selMachine) select(null); return; }
       if (e.target.closest("#pItemClear")) { itemTable.clearFilters(); return; }
-      if (e.target.closest("#pUnfocus")) { unfocus(); return; }
-      const tr = e.target.closest("tr[data-item]");
-      if (tr) focus(tr.dataset.item);
-      const mr = e.target.closest("tr[data-mid]");
-      if (mr) { selMachine = mr.dataset.mid; map.locate(selMachine); for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel"); mr.classList.add("sel"); }
+      if (e.target.closest("#pUnfocus")) select(null);
     });
+    onPick(root, "tr[data-item], tr[data-mid]", ({ dataset: d }) => d.item ? pick("item", d.item) : pick("machine", d.mid));
     // hover a machine: its inventories
     $("pMachines").addEventListener("mousemove", e => {
       const tr = e.target.closest("tr[data-mid]"), m = tr && machines.find(x => x.id === tr.dataset.mid);
@@ -572,9 +576,9 @@ const Production = (() => {
       if (!m) return hideCargoPop();
       showPopAt(machinePop(m), e.clientX, e.clientY);
     });
-    $("pMachines").addEventListener("mouseleave", () => map.highlight(null));
+    onLeave($("pMachines"), () => map.highlight(null));
     $("pMachines").addEventListener("mouseleave", hideCargoPop);
-    $("pMachines").addEventListener("scroll", hideCargoPop);
+    $("pMachines").addEventListener("scroll", e => { if (e.currentTarget.matches(":hover")) hideCargoPop(); });   // its own popup, not the map's
   }
 
   return {

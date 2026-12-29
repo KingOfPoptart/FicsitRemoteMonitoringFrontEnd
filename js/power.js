@@ -20,7 +20,7 @@ const Power = (() => {
   let timer = null, detailTimer = null, histTimer = null, sinkTimer = null, loaded = false;
   const ui = (() => { try { return { range: 60, grid: "all", gq: "", ...JSON.parse(localStorage.getItem("pw.ui2") || "{}") }; } catch { return { range: 60, grid: "all", gq: "" }; } })();
   const saveUi = () => { try { localStorage.setItem("pw.ui2", JSON.stringify(ui)); } catch {} };
-  let chart, battChart, unitTable, map, selGen = null, selSw = null, sideShown = null;
+  let chart, battChart, unitTable, map;
   let hideGridTip = () => {}, refreshGridTip = () => {};
   let tilePointer = null;
   let hoverGridId = null;   // grid temporarily highlighted in the picker while the map hovers a power item
@@ -222,60 +222,51 @@ const Power = (() => {
     if (side.names.length > 2) parts.push(`+${side.names.length - 2} more types`);
     return parts.length ? parts.map(esc).join("<br>") : `<span class="muted">nothing but wires</span>`;
   };
-  // map: ring the supply side blue and the controlled side orange, fade everything else
-  function showSides(row) {
-    sideShown = row;
-    if (!row) { map.setEmphasis(null); return; }
-    if (!map.isOn("use")) map.setLayers({ use: true });   // consumers have to be visible to be ringed
+  // the one selection of this tab and, while the mouse is on something, a preview of what selecting that would ring:
+  // { kind: "gen" | "sw" (id), "lay" (type, circuit) or "bar" (gen, name) }, or null
+  let sel = null, preview = null, offSides = null;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const swRow = id => switchRows().find(r => r.id === id);
+  const RING = { gen: s => new Map([[s.id, "#fa9549"]]), sw: s => sides(swRow(s.id)), lay: ringLayout, bar: ringBreakdown };
+  // what's ringed on the map: the selection and, faintly, the preview
+  function emphasize() {
+    const side = sel?.kind === "sw" && swRow(sel.id);
+    offSides = side && new Set([...side.feed.circuits, ...side.ctrl.circuits]);   // a selected switch: what's on neither side fades
+    map.setEmphasis(sel && RING[sel.kind](sel), preview && !same(preview, sel) && RING[preview.kind](preview));
+  }
+  function setPreview(s) { if (!same(s, preview)) { preview = s; emphasize(); } }
+  function select(s) {
+    sel = s; preview = null;
+    if (sel) map.unpick();
+    render();
+  }
+  function pick(s, fromMap = false) {
+    tap("power " + JSON.stringify(s), { on: () => same(sel, s), clear: () => select(null),
+      pick: () => { select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
+      frame: () => { if (s.kind === "sw") map.locate(s.id); else { preview = null; emphasize(); map.fitEmphasis(); } } });   // a switch itself, not all it feeds
+  }
+  // a switch: the supply side blue and the controlled side orange
+  function sides(row) {
     const em = new Map();
+    if (!row) return em;
     for (const p of map.all(true)) if (p.circuits) {
       if (p.circuits.some(c => row.ctrl.circuits.has(c))) em.set(p.id, SIDE_COLOR.ctrl);
       else if (p.circuits.some(c => row.feed.circuits.has(c))) em.set(p.id, SIDE_COLOR.feed);
     }
     em.set(row.id, "#ffffff");
-    map.setEmphasis(em);
+    return em;
   }
-  // Grid layout chip/switch hover: ring matching map markers
-  function emphasizeLayout(el) {
-    if (!map || !el) return;
-    sideShown = null;   // pause switch-side rings so the 2s poll doesn't overwrite this hover
-    const kind = el.dataset.k, circuit = +el.dataset.c, em = new Map(), color = "#fa9549", need = {};
-    if (kind === "__switch__") {
-      if (el.dataset.id) em.set(el.dataset.id, "#ffffff");
-      need.switches = true;
-    } else if (kind === "__poles__") {
-      for (const p of PowerNet.poles) if (p.CircuitID === circuit && p.ID) { em.set(p.ID, color); need[p.kind] = true; }
-    } else {
-      for (const x of gens) if (x.pi?.CircuitID === circuit && x.type === kind && x.id) { em.set(x.id, color); need.gens = true; }
-      for (const u of usage) if (u.PowerInfo?.CircuitID === circuit && u.Name === kind && u.ID) {
-        em.set(u.ID, color);
-        if (/PowerStorage/.test(u.ClassName || "")) need.pstorage = true;
-        else need.use = true;
-      }
-    }
-    applyEmphasis(em, need);
+  // a Grid layout chip: the matching buildings, or poles, on its circuit
+  function ringLayout({ type, circuit }) {
+    const ids = type === "__poles__" ? PowerNet.poles.filter(p => p.CircuitID === circuit).map(p => p.ID)
+      : [...gens.filter(x => x.pi?.CircuitID === circuit && x.type === type).map(x => x.id), ...usage.filter(u => u.PowerInfo?.CircuitID === circuit && u.Name === type).map(u => u.ID)];
+    return new Map(ids.map(id => [id, "#fa9549"]));
   }
-  // Generation / Consumption bar hover: ring every matching building on the selected grid
-  function emphasizeBreakdown(kind, name) {
-    if (!map || !name) return;
-    sideShown = null;
-    const g = grid(), em = new Map(), color = "#fa9549", need = {};
-    if (kind === "gen") {
-      for (const x of gens) if (onGrid(x.pi, g) && x.type === name && x.id) { em.set(x.id, color); need.gens = true; }
-    } else {
-      for (const u of usage) if (onGrid(u.PowerInfo, g) && u.Name === name && u.ID) {
-        em.set(u.ID, color);
-        if (/PowerStorage/.test(u.ClassName || "")) need.pstorage = true;
-        else need.use = true;
-      }
-    }
-    applyEmphasis(em, need);
-  }
-  function applyEmphasis(em, need) {
-    const turn = {};
-    for (const k of Object.keys(need)) if (!map.isOn(k)) turn[k] = true;
-    if (Object.keys(turn).length) map.setLayers(turn);
-    map.setEmphasis(em.size ? em : null);
+  // a Generation / Consumption bar: every matching building on the selected grid
+  function ringBreakdown({ gen, name }) {
+    const g = grid();
+    const ids = gen ? gens.filter(x => onGrid(x.pi, g) && x.type === name).map(x => x.id) : usage.filter(u => onGrid(u.PowerInfo, g) && u.Name === name).map(u => u.ID);
+    return new Map(ids.map(id => [id, "#fa9549"]));
   }
   function switchPop(r) {
     const list = side => side.names.slice(0, 6).map(([k, n]) => Pop.row(esc(k), `×${n}`)).join("") || Pop.note("nothing but wires");
@@ -386,9 +377,10 @@ const Power = (() => {
     if (gid === hoverGridId) return;
     hoverGridId = gid;
     paintGridPickerHover();
-    if (gid == null) return;
-    // scroll the chip into view inside the horizontally scrolling seg control (avoid scrolling the page)
-    const seg = $("wGrids")?.querySelector(".seg"), b = seg && [...seg.querySelectorAll("button")].find(x => x.dataset.v === String(gid));
+  }
+  // scroll the selected grid's chip into view inside the horizontally scrolling seg control (avoid scrolling the page)
+  function showGridChip() {
+    const seg = $("wGrids")?.querySelector(".seg"), b = seg?.querySelector("button.on");
     if (!seg || !b) return;
     // getBoundingClientRect: button offsetParent may be .mt-left, not .seg
     const br = b.getBoundingClientRect(), sr = seg.getBoundingClientRect();
@@ -463,8 +455,8 @@ const Power = (() => {
       const n = {}; gens.filter(on(c)).forEach(x => n[x.type] = (n[x.type] || 0) + 1);
       usage.filter(u => on(c)(u) && !/Generator|Burner|Power Plant/.test(u.Name)).forEach(u => n[u.Name] = (n[u.Name] || 0) + 1);
       const poles = PowerNet.poles.filter(p => p.CircuitID === c).length;
-      // data-lay: hover rings matching map markers (circuit + type, or poles)
-      const hit = (k, cls, label) => `<span class="${cls}" data-lay data-c="${c}" data-k="${esc(k)}">${label}</span>`;
+      // data-lay: rings the matching map markers (circuit + type, or poles)
+      const hit = (k, cls, label) => `<span class="${cls}${same(sel, { kind: "lay", type: k, circuit: c }) ? " on" : ""}" data-lay data-c="${c}" data-k="${esc(k)}">${label}</span>`;
       const items = Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => hit(k, "with-icon lay-hit", `${icon(k, "icon sm")}${v} × ${esc(k)}`));
       return items.join("") + (poles ? hit("__poles__", "muted lay-hit", `${poles} pole${poles === 1 ? "" : "s"}`) : "");
     };
@@ -473,7 +465,7 @@ const Power = (() => {
     const switchEl = s => {
       const name = s.SwitchTag || s.Name || "Power Switch";
       const swType = s.Priority >= 0 ? "Priority Power Switch" : "Power Switch";
-      return `<div class="lay-switch lay-hit" data-lay data-k="__switch__" data-id="${esc(s.ID)}">${icon(swType, "icon sm")}<span class="pill" style="color:${s.IsOn ? "var(--ok)" : "var(--bad)"};background:color-mix(in srgb, ${s.IsOn ? "var(--ok)" : "var(--bad)"} 14%, transparent)">${s.IsOn ? "on" : "off"}</span>
+      return `<div class="lay-switch lay-hit${sel?.id === s.ID ? " on" : ""}" data-lay data-k="__switch__" data-id="${esc(s.ID)}">${icon(swType, "icon sm")}<span class="pill" style="color:${s.IsOn ? "var(--ok)" : "var(--bad)"};background:color-mix(in srgb, ${s.IsOn ? "var(--ok)" : "var(--bad)"} 14%, transparent)">${s.IsOn ? "on" : "off"}</span>
         <b>${esc(name)}</b>${s.Priority >= 0 ? ` <span class="muted">priority switch · ${s.Priority === 0 ? "Undefined (turns off first)" : `group ${s.Priority}`}</span>` : ` <span class="muted">switch</span>`}</div>`;
     };
     // circuits reachable from c by walking switch Primary/Secondary edges
@@ -533,10 +525,10 @@ const Power = (() => {
       byType.set(x.type, t);
     }
     hbars($("wGen"), [...byType.values()].sort((a, b) => b.cap - a.cap).map(t => ({
-      key: t.type,
+      key: t.type, cls: same(sel, { kind: "bar", gen: true, name: t.type }) ? "on" : "",
       label: `<span class="with-icon">${icon(t.type, "icon sm")}<span>${esc(t.type)}<br><span class="muted sub">${t.on} of ${t.n} running${[...t.fuels].map(([f, r]) => ` · ${fmtRate(r)} ${esc(f)}/min`).join("")}</span></span></span>`,
       value: t.out, cap: t.cap, text: `<b>${fmtNum(t.out)}</b> <span class="muted">/ ${fmtNum(t.cap)} MW</span>`,
-      title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity · click to find on the map`,
+      title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity · click to select, double-click to zoom to them`,
     })), { color: "var(--s1)", capColor: "var(--track)" });
 
     // consumption by building type (top 10 and Hoverpacks, rest folded into Other)
@@ -553,22 +545,22 @@ const Power = (() => {
         cur: rest.reduce((a, r) => a + r.cur, 0), max: rest.reduce((a, r) => a + r.max, 0) });
     }
     hbars($("wUse"), rows.map(b => ({
-      key: b.other ? undefined : b.name,
+      key: b.other ? undefined : b.name, cls: same(sel, { kind: "bar", gen: false, name: b.name }) ? "on" : "",
       label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.players?.length ? b.players.map(esc).join(", ") : `${b.n} building${b.n === 1 ? "" : "s"}`}</span></span></span>`,
       value: b.cur, cap: b.max, text: `<b>${fmtNum(b.cur, b.cur < 10 ? 1 : 0)}</b> <span class="muted">/ ${fmtNum(b.max, b.max < 10 ? 1 : 0)} MW</span>`,
-      title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to find on the map"}`,
+      title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to select, double-click to zoom to them"}`,
     })), { color: "var(--s2)", capColor: "var(--track)" });
     const unpowered = usage.filter(u => u.PowerInfo && u.PowerInfo.CircuitID === -1 && /Build_(Constructor|Smelter|Assembler|Foundry|Manufacturer|Refinery|Packager|Blender|HadronCollider|Converter|QuantumEncoder|Miner|WaterPump|OilPump)/.test(u.ClassName || u.ID)).length;
     $("wUnpowered").textContent = unpowered ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
 
     renderUnits(g);
-    if (sideShown) showSides(switchRows().find(r => r.id === sideShown.id) || null);   // keep the map highlight current
     const pt = (u, extra) => u.location && { id: u.ID || u.id, x: u.location.x, y: u.location.y, z: u.location.z, ...extra };
     map.setPoints("gens", gens.filter(x => x.raw.location).map(x => pt(x.raw, { circuits: [x.pi?.CircuitID], color: G_STATUS[x.status].color, st: x.status,
       label: `${x.type} · ${G_STATUS[x.status].label} · ${fmtNum(x.out, 0)} MW`, tip: () => genPop(x.raw) })));
+    const made = new Set((machines || []).map(m => m.id));   // what the Production tab has a row for
     map.setPoints("use", usage.filter(u => u.PowerInfo?.MaxPowerConsumed > 0).map(u => {
       const off = noPower(u.PowerInfo);
-      return pt(u, { circuits: [u.PowerInfo.CircuitID], color: off ? "var(--bad)" : null, st: off ? "off" : "on",
+      return pt(u, { circuits: [u.PowerInfo.CircuitID], color: off ? "var(--bad)" : null, st: off ? "off" : "on", tab: made.has(u.ID) ? "production" : /ResourceSink_C/.test(u.ClassName || u.ID) ? "sink" : null,
         label: `${u.Name} · ${fmtNum(u.PowerInfo.PowerConsumed, 1)} MW (max ${fmtNum(u.PowerInfo.MaxPowerConsumed, 1)})`, tip: () => usePop(u) });
     }).filter(Boolean));
   }
@@ -631,7 +623,7 @@ const Power = (() => {
       return;
     }
     const g = grid();
-    renderGrids(); renderTiles(g); renderBattery(g); renderBreakdowns(g); renderLayout(g);
+    renderGrids(); renderTiles(g); renderBattery(g); renderBreakdowns(g); renderLayout(g); emphasize();
     if (!chart.data) renderCharts();
     setSeg($("wRange"), segControl("range", RANGES.map(([l, v]) => ({ v, label: l })), o => ui.range === o.v));
     map?.refreshHoverTip?.();   // Grid section in the map popup uses live getPower numbers
@@ -660,14 +652,6 @@ const Power = (() => {
   }
 
   // ---- markup + events ---------------------------------------------------------------------------
-  // clicks on something the refresh rebuilds: if that happens between press and release there's no click on it
-  // (Chromium reports the container, Firefox nothing), so then the release counts for what was pressed
-  function onPress(el, sel, fn) {
-    let pressed = null;
-    el.addEventListener("pointerdown", e => { pressed = e.button === 0 ? e.target.closest(sel) : null; });
-    el.addEventListener("pointerup", e => { if (pressed && !pressed.isConnected && e.target.closest(sel)) fn(pressed); pressed = null; });
-    el.addEventListener("click", e => { const hit = e.target.closest(sel); if (hit) fn(hit); });
-  }
   function init() {
     root.innerHTML = `<div class="mt-left">
       <div class="toolbar"><div class="seg-group" id="wGridGroup"><span class="lbl">Grid</span><span id="wGrids"></span></div></div>
@@ -685,8 +669,8 @@ const Power = (() => {
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>
             <div class="card-body" id="wLayout"></div></section>
           <section class="card w-break"><div class="break-cols">
-            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
-            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
+            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · double-click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
+            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · double-click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
               <p class="warn-text small" id="wUnpowered"></p></div></div></section>
           </div>
         </div>
@@ -770,34 +754,11 @@ const Power = (() => {
         cell: r => r.kind === "gen" ? `${pct(r.clock)}${r.shards ? ` <span class="muted sub">◆${r.shards}</span>` : ""}`
                  : r.priority < 0 ? `<span class="muted">–</span>` : `${prioLabel(r.priority)}<br><span class="muted sub">${r.priority === 0 ? "turns off first" : r.priority === 1 ? "turns off last" : "group " + r.priority}</span>` },
     ], { sortKey: "status", storeKey: "pw.unitSort", empty: "Nothing matches the filters.", onFilter: () => unitCount(),
-         rowAttrs: r => r.kind === "gen" ? `data-gid="${esc(r.id)}" class="${r.id === selGen ? "sel" : ""}"` : `data-sw="${esc(r.id)}" class="${r.id === selSw ? "sel" : ""}"` });
+         isSel: r => sel?.id === r.id, rowAttrs: r => `data-${r.kind === "gen" ? "gid" : "sw"}="${esc(r.id)}" class="${sel?.id === r.id ? "sel" : ""}"` });
 
-    const hl = id => { for (const tr of $("wUnits").querySelectorAll("tr[data-gid], tr[data-sw]")) tr.classList.toggle("hl", (tr.dataset.gid || tr.dataset.sw) === id); };
     const gridIdOf = p => {
       for (const c of p?.circuits || []) { const g = PowerNet.gridOf(c); if (g) return g.CircuitGroupID; }
       return null;
-    };
-    // switches: hover a row = show its two sides on the map; click = keep them shown and find it
-    const swRow = id => switchRows().find(r => r.id === id);
-    const paintUnitSel = () => {
-      for (const tr of $("wUnits").querySelectorAll("tr[data-gid], tr[data-sw]"))
-        tr.classList.toggle("sel", (tr.dataset.gid || tr.dataset.sw) === (selGen || selSw));
-    };
-    // select in Generators & switches; zoom only when the click came from the table (map click just selects)
-    const selectUnit = (id, kind, { zoom = false } = {}) => {
-      if (kind === "sw") {
-        selSw = selSw === id ? null : id; selGen = null;
-        paintUnitSel();
-        if (selSw) {
-          showSides(swRow(selSw));
-          scrollRowIntoView($("wUnits").querySelector(`tr[data-sw="${CSS.escape(id)}"]`));
-          if (zoom) map.locate(selSw);   // zoom to the switch itself (not its whole feed/ctrl sides)
-        } else { showSides(null); if (zoom) map.fit(); }
-      } else {
-        selGen = id; selSw = null; showSides(null); paintUnitSel();
-        scrollRowIntoView($("wUnits").querySelector(`tr[data-gid="${CSS.escape(id)}"]`));
-        if (zoom) map.locate(selGen);
-      }
     };
     map = new MapView($("wMap"), {
       // the selected grid only: its generators and consumers, and its part of the power network
@@ -806,103 +767,71 @@ const Power = (() => {
         { key: "gens", group: "Power", label: "Generators", color: "var(--ok)", size: 5, shape: "diamond", legend: "gens" },
         { key: "use", group: "Power", label: "Consumers", color: "#8c94a1", size: 2.5, legend: "consumers", on: true },
       ],
-      fade: p => p.circuits ? !grid().all && !inGrid(p.circuits) : false,   // other grids fade
+      fade: p => !!p.circuits && (!grid().all && !inGrid(p.circuits) || !!offSides && !p.circuits.some(c => offSides.has(c))),   // other grids, and what a selected switch isn't between
       fitTo: () => grid().all ? [] : map?.all(true).filter(p => p.circuits && inGrid(p.circuits)).map(p => p.ip),
       tooltip: p => { if (p.layer === "switches") { const r = switchRows().find(x => x.id === p.id); if (r) return switchPop(r); }
         return `<div class="row"><span>${esc(p.label)}</span></div>`; },
-      onHover: p => {
-        hl(p && p.id); if (p) scrollRowIntoView($("wUnits").querySelector(`tr[data-gid="${CSS.escape(p.id)}"], tr[data-sw="${CSS.escape(p.id)}"]`));
-        if (p && p.layer === "switches") { const r = switchRows().find(x => x.id === p.id); if (r) showSides(r); }
-        else if (!p && sideShown && (!selSw || sideShown.id !== selSw)) showSides(selSw ? switchRows().find(x => x.id === selSw) : null);
+      onHover: p => {   // a switch: its two sides
+        unitTable.highlight(p && (r => r.id === p.id));
+        setPreview(p?.layer === "switches" ? { kind: "sw", id: p.id } : null);
         highlightGridPicker(p);
       },
       onClick: p => {
-        if (!p) return;
+        if (!p) { if (sel) select(null); return; }   // empty map
         if (["poles", "towers", "outlets"].includes(p.layer)) {
           const gid = gridIdOf(p);
-          if (gid != null) selectGrid(String(gid));
-          return;
+          if (gid != null) pickGrid(String(gid));
+          return gid != null;
         }
-        if (p.layer === "gens") selectUnit(p.id, "gen");
-        else if (p.layer === "switches") selectUnit(p.id, "sw");
+        if (p.layer === "gens") pick({ kind: "gen", id: p.id }, true);
+        else if (p.layer === "switches") pick({ kind: "sw", id: p.id }, true);
+        else return false;   // a consumer has no row here: nothing is selected (a machine goes to Production, see MapView.click)
+        return true;
       },
     });
-    // hover a row: a generator lights up on the map; a switch shows its two sides. Click: find / keep it shown
+    // hover a row: a generator is ringed on the map; a switch shows its two sides
     $("wUnits").addEventListener("mousemove", e => {
-      const tr = e.target.closest("tr[data-gid], tr[data-sw]");
-      if (tr && tr.dataset.sw) { const r = swRow(tr.dataset.sw); map.highlight(null); if (r) { showSides(r); showPopAt(switchPop(r), e.clientX, e.clientY); } return; }
-      hideCargoPop(); map.highlight(tr ? tr.dataset.gid : null);
-      if (sideShown && (!selSw || sideShown.id !== selSw)) showSides(selSw ? swRow(selSw) : null);
+      const { gid, sw } = e.target.closest("tr[data-gid], tr[data-sw]")?.dataset || {}, r = sw && swRow(sw);
+      map.highlight(gid || null); setPreview(sw ? { kind: "sw", id: sw } : null);
+      if (r) showPopAt(switchPop(r), e.clientX, e.clientY); else hideCargoPop();
     });
-    $("wUnits").addEventListener("mouseleave", () => { hideCargoPop(); map.highlight(null); showSides(selSw ? swRow(selSw) : null); });
-    $("wUnits").addEventListener("click", e => {
-      const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
-      if (tr.dataset.sw) selectUnit(tr.dataset.sw, "sw", { zoom: true });
-      else selectUnit(tr.dataset.gid, "gen", { zoom: true });
-    });
-    PowerNet.listeners.add(() => { if (loaded && groups.length) { renderLayout(grid()); renderUnits(grid()); refreshGridTip(); } });
+    $("wUnits").addEventListener("mouseleave", hideCargoPop);
+    onLeave($("wUnits"), () => { map.highlight(null); setPreview(null); });
+    onPick($("wUnits"), "tr[data-gid], tr[data-sw]", ({ dataset: d }) => pick(d.sw ? { kind: "sw", id: d.sw } : { kind: "gen", id: d.gid }));
+    PowerNet.listeners.add(() => { if (loaded && groups.length) { renderLayout(grid()); renderUnits(grid()); emphasize(); refreshGridTip(); } });
 
     root.addEventListener("click", e => {
       const j = e.target.closest("[data-jump]");
       if (j) { const t = $(j.dataset.jump); t.scrollIntoView({ behavior: "smooth", block: "start" }); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); return; }
       const sb = e.target.closest("[data-g]");
-      if (sb && sb.dataset.g === "grid") { selectGrid(sb.dataset.v); return; }
+      if (sb && sb.dataset.g === "grid") { pickGrid(sb.dataset.v); return; }
       if (sb && sb.dataset.g === "range") { selectRange(+sb.dataset.v); }
     });
     $("wUnitClear").addEventListener("click", () => unitTable.clearFilters());
-    onPress($("statsPower"), "[data-fuse-cycle]", cycleTrippedGrid);
-    // layout chips/switches → map emphasis; click fits the map to them
-    let layHover = null;
-    const clearLayHover = () => {
-      if (!layHover) return;
-      layHover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
+    onPick($("statsPower"), "[data-fuse-cycle]", cycleTrippedGrid);
+    // Grid layout chips and Generation / Consumption bars: hover rings what they stand for on the map
+    const bind = (el, hit, what) => {
+      el.addEventListener("mousemove", e => { const h = e.target.closest(hit); setPreview(h && what(h.dataset)); });
+      onLeave(el, () => setPreview(null));
+      onPick(el, hit, h => pick(what(h.dataset)));
     };
-    $("wLayout").addEventListener("mouseover", e => {
-      const el = e.target.closest("[data-lay]");
-      if (el === layHover) return;
-      if (!el) { clearLayHover(); return; }
-      layHover = el; emphasizeLayout(el);
-    });
-    $("wLayout").addEventListener("mouseleave", clearLayHover);
-    onPress($("wLayout"), "[data-lay]", el => {
-      if (el !== layHover) { layHover = el; emphasizeLayout(el); }
-      map.fitEmphasis();
-    });
-    // Generation / Consumption bars → map emphasis; click fits the map to them
-    const bindBreakdown = (el, kind) => {
-      let hover = null;
-      const clear = () => {
-        if (!hover) return;
-        hover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
-      };
-      el.addEventListener("mouseover", e => {
-        const row = e.target.closest(".hb[data-key]");
-        if (row === hover) return;
-        if (!row) { clear(); return; }
-        hover = row; emphasizeBreakdown(kind, row.dataset.key);
-      });
-      el.addEventListener("mouseleave", clear);
-      onPress(el, ".hb[data-key]", row => {
-        if (row !== hover) { hover = row; emphasizeBreakdown(kind, row.dataset.key); }
-        map.fitEmphasis();
-      });
-    };
-    bindBreakdown($("wGen"), "gen");
-    bindBreakdown($("wUse"), "use");
+    bind($("wLayout"), "[data-lay]", d => d.id ? { kind: "sw", id: d.id } : { kind: "lay", type: d.k, circuit: +d.c });
+    bind($("wGen"), ".hb[data-key]", d => ({ kind: "bar", gen: true, name: d.key }));
+    bind($("wUse"), ".hb[data-key]", d => ({ kind: "bar", gen: false, name: d.key }));
   }
 
   function selectGrid(grid) {
-    if (String(ui.grid) === String(grid)) return;   // already selected: don't reset map zoom/pan
-    ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); map?.fit();
+    if (String(ui.grid) === String(grid)) return;
+    ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); showGridChip();
   }
-  // header "fuse tripped" chip: cycle through tripped grids (same as picking one in the grid list)
+  // a grid was clicked, in the list or as a pole on the map: selected like anything else (again: back to all grids), a double click frames it
+  function pickGrid(v) {
+    tap("grid " + v, { on: () => String(ui.grid) === v, pick: () => { map.stopFollow(); selectGrid(v); }, clear: () => selectGrid("all"), frame: () => map.fit() });
+  }
+  // header "fuse tripped" chip: cycle through tripped grids (same as picking one in the grid list: the second click of a double click frames what the first one picked)
   function cycleTrippedGrid() {
-    const tripped = groups.filter(g => g.FuseTriggered);
-    if (!tripped.length) return;
-    const i = tripped.findIndex(g => String(g.CircuitGroupID) === String(ui.grid));
-    const next = String(tripped[(i + 1) % tripped.length].CircuitGroupID);
-    if (String(ui.grid) === next) { map?.fit(); return; }   // only one tripped and already selected
-    selectGrid(next);
+    const tripped = groups.filter(g => g.FuseTriggered).map(g => String(g.CircuitGroupID)), cur = String(ui.grid);
+    if (tripped.length) pickGrid(tapping("grid " + cur) ? cur : tripped[(tripped.indexOf(cur) + 1) % tripped.length]);
   }
 
   function selectRange(range) {
