@@ -258,10 +258,9 @@ const Vehicles = (() => {
   function select(id) {
     if (vmap.following?.id === selId) vmap.stopFollow();   // the map was following the one that's no longer selected
     selId = id;
-    if (id) vmap.unpick();
     renderTable(); vmap.draw();
   }
-  // a row or marker was clicked. A double click zooms in on the vehicle and follows it
+  // a row or marker was clicked. A double click follows the vehicle, a triple click zooms in on it too
   function pick(id, fromMap = false) {
     tap("vehicle " + id, { on: () => selId === id, clear: () => select(null), frame: () => startFollow(id, true),
       pick: () => { select(id); if (fromMap) table.reveal(v => v.id === id); } });

@@ -77,7 +77,6 @@ function makeNetTab(kind) {
   }
   function select(k, x) {
     sel = k && { kind: k, id: x };
-    if (sel) map.unpick();
     emphasize(); render();
   }
   function pick(k, x, fromMap = false) {
@@ -134,7 +133,7 @@ function makeNetTab(kind) {
       .sort((a, b) => (b.hl || 0) / (b.max || 1) - (a.hl || 0) / (a.max || 1) || b.flow - a.flow);
     setRows($(id("Side")), pumps.length ? pumps.map(p => { const f = p.max ? Math.min(1, (p.hl || 0) / p.max) : 0;
       const col = !p.on ? "var(--bad)" : PIPE_COLOR[1];   // past its design isn't a warning: a full, backed-up line reads its max too
-      return { key: p.id, html: `<div class="hb click${isSel("pump", p.id) ? " on" : ""}" data-pump="${esc(p.id)}" title="${esc(p.name)} · ${p.on ? `pushing ${fmtNum(p.hl, 1)} m of ${fmtNum(p.design)} m design (flow stops at ${fmtNum(p.max)} m)` : "no power"} · click to select, double-click to zoom to it">
+      return { key: p.id, html: `<div class="hb click${isSel("pump", p.id) ? " on" : ""}" data-pump="${esc(p.id)}" title="${esc(p.name)} · ${p.on ? `pushing ${fmtNum(p.hl, 1)} m of ${fmtNum(p.design)} m design (flow stops at ${fmtNum(p.max)} m)` : "no power"} · click to select, double-click to go to it, triple-click to zoom">
         <div class="hb-label"><span class="with-icon">${icon(p.fluid || p.name, "icon sm")}${esc(p.name.replace("Pipeline Pump ", "Pump "))}</span></div>
         <div class="hb-track"><i style="width:${f * 100}%;background:${col}"></i></div>
         <div class="hb-val"><b>${p.on ? fmtNum(p.hl, 1) : "off"}</b> <span class="muted">/ ${fmtNum(p.design)} m · ${fmtRate(p.flow || 0)} m³/min</span></div></div>` }; })
@@ -242,7 +241,8 @@ function makeNetTab(kind) {
       world: { on: l => l.group === (BELT ? "Belts" : "Pipes") || (l.key.startsWith("st:") && (storageKind(l.label) === "fluid") !== BELT) },
       logistics: b => { const n = net(b.n); return !n || n.kind !== kind || passes(n); },   // the map follows both tables' filters
       storage: s => !mine(s) || stPasses(s),
-      highlight: () => [...selNets()],
+      highlight: () => sel?.kind === "net" ? [sel.id] : [],
+      lit: () => sel && sel.kind !== "net" ? [...selNets()] : [],   // the networks a selected storage or pump is on: lit as if hovered, they aren't what's selected
       // a network is selected: storage, pumps and head lift warnings that aren't on it fade
       fade: p => sel?.kind === "net" && (p.storage ? !onNet.has(p.storage) : p.pump ? p.pump.n !== sel.id : !!p.net && p.net !== sel.id),
       onNetClick: nid => pick("net", nid, true),
