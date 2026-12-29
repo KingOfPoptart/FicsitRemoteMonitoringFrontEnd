@@ -1480,14 +1480,27 @@ class MapView {
       const t = this.rung.filter(o => o.sel === sel), d = o => Math.hypot(o.x - cx, o.y - cy);
       if (!t.length || t.some(o => o.x >= 0 && o.y >= 0 && o.x <= r.width && o.y <= r.height)) continue;
       const o = t.reduce((a, b) => d(a) <= d(b) ? a : b), dx = o.x - cx, dy = o.y - cy;
-      const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), x = cx + dx * k, y = cy + dy * k;
+      const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), side = (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9);
+      let x = cx + dx * k, y = cy + dy * k;
+      // behind the note or the legend it can't be seen or clicked: under the note then, and next to the legend on whichever side is nearer and has room
+      const lg = this.covered(r), gap = 14;
+      y = Math.max(y, lg.top && lg.top + 2);
+      if (x < lg.x + gap && y < lg.y + gap) {
+        const right = lg.x + gap - x, below = lg.y + gap - y, fitsR = lg.x + 40 < r.width, fitsB = lg.y + 40 < r.height;
+        if (fitsR && (right <= below || !fitsB)) x += right; else if (fitsB) y += below;
+      }
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx)); ctx.globalAlpha = sel ? 1 : 0.5;
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-21, -10); ctx.lineTo(-16, 0); ctx.lineTo(-21, 10); ctx.closePath();
       ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke(); ctx.fillStyle = "#fa9549"; ctx.fill(); ctx.restore();
-      if (o.label) this.tag(o.label, w => (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9) ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
-        : [Math.max(4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * 38], sel);
+      if (o.label) this.tag(o.label, w => side ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
+        : [Math.max(y - Math.sign(dy) * 38 < lg.y + gap ? lg.x + 4 : 4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * 38], sel);
       if (sel) this.aim = { x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y } };
     }
+  }
+  // what lies over the map (canvas px): the note, all along the top down to `top`, and the legend, the top-left corner out to x, y
+  covered(r) {
+    const n = this.canvas.parentElement.querySelector(".mv-note").getBoundingClientRect(), b = this.lgEl.getBoundingClientRect();   // (no size when hidden)
+    return { top: n.height ? n.bottom - r.top : 0, x: b.height ? b.right - r.left : -99, y: b.height ? b.bottom - r.top : -99 };
   }
   // a name in a box: next to a hovered marker, or to an arrow on the edge. at(its width) -> [left, middle]
   tag(text, at, strong) {
