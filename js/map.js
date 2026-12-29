@@ -70,7 +70,7 @@ const Pop = {
  *   storeKey,                       localStorage key for which layers are on
  *   tooltip(point) -> html, onHover(point|null),
  *   onClick(point, event) -> bool   a click on a marker: true if the tab selected something for it (else the map itself picks the marker);
- *                                   onClick(null): an empty spot was clicked, or the map picked a marker: the tab's selection goes
+ *                                   onClick(null): an empty spot was clicked: the tab's selection goes
  *   draw(ctx, now, mapView)         extra drawing between the map image and the point layers
  *   animate() -> bool               repaint continuously (~30 fps) while it says something on the map is moving
  *   fitTo() -> [image points], fitLabel   what the Fit button frames (default: the visible point layers)
@@ -80,7 +80,7 @@ const Pop = {
  * })
  * setPoints(layerKey, [{ id, x, y, color?, label?, ... }]) — world coordinates (Unreal cm)
  * A layer with glide: ms (players, vehicles) eases its markers to each new position over that long instead of jumping.
- * locate(id, true) also keeps the map centred on the point (even while it glides) until the user drags the map or picks something else.
+ * locate(id, true) also keeps the map centred on the point (even while it glides) until the user drags the map or goes to something else.
  */
 // Players on any map: MapView({ players: true }) adds this layer, and one shared poll keeps every such map updated.
 const PLAYER_COLOR = "#22d3ee";   // cyan: nothing else on the maps uses it
@@ -710,13 +710,14 @@ const RESOURCE_LAYERS = () => [
   { key: "tapped", group: "Resource nodes", label: "Tapped nodes", color: "#199e70", size: RESOURCE_NODE_SIZE, shape: "square" },
 ];
 const ResSrc = {
-  d: {}, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false, n: 0,
+  d: {}, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false, nodesAt: 0,
   owns: k => ["sloop", "sphere", "slug", "harddrive", "free", "tapped"].includes(k),
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 10000); },
   async poll() {
-    // collectibles are picked up while you watch: every time; the nodes hardly change: every 12th (two minutes, as before)
-    const eps = [...(this.n++ % 12 ? [] : ["getResourceNode"]), "getArtifacts", "getPowerSlug", "getDropPod"], res = await Promise.allSettled(eps.map(e => getJSON(e)));
+    // collectibles are picked up while you watch: every time; the nodes hardly change: once they're two minutes old
+    const eps = [...(Date.now() - this.nodesAt < 115000 ? [] : ["getResourceNode"]), "getArtifacts", "getPowerSlug", "getDropPod"], res = await Promise.allSettled(eps.map(e => getJSON(e)));
     eps.forEach((e, i) => { if (res[i].status === "fulfilled" && (e !== "getDropPod" || validDropPods(res[i].value))) this.d[e] = res[i].value; });
+    if (eps[0] === "getResourceNode" && res[0].status === "fulfilled") this.nodesAt = Date.now();
     this.loaded = true;
     for (const mv of this.maps) this.push(mv);
   },
@@ -984,19 +985,19 @@ class MapView {
         if (e.pointerType === "touch") hover(e);   // a finger doesn't hover first: what it lifts off is what it clicks
         const { x: mx, y: my } = spot(e), was = this.clickAt, t0 = tapped.at;
         const net = this.hoverNet;   // the belt or pipe lit up under the cursor: that's what is clicked
-        const aim = this.aims?.find(a => Math.hypot(a.x - mx, a.y - my) < 16);   // the selection's arrow on the edge, or the picked player's
+        const off = a => Math.hypot(a.x - mx, a.y - my), aim = this.aims?.filter(a => off(a) < 16).sort((a, b) => off(a) - off(b))[0];   // the selection's arrow on the edge, or the picked player's
         const pl = net ? null : this.followableAt(mx, my);   // else a player or vehicle arrow, where it's drawn right now
         const hp = net ? null : this.nearest(mx, my);   // the marker under the click, where it's drawn now
         // the second click of a double click is on what the first one hit, whatever is under it by now (it moved on, or the click changed tabs)
         const w = this.wanted, twice = (a, t) => a && pressAt - t < DBL_MS && Math.hypot(mx - a.x, my - a.y) < 6;
         if (w && twice(spot(w.e), w.e.timeStamp)) w.twice = true;   // still loading: see take
         else if (twice(was, t0) && was.key === tapped.key) tapAgain();
-        else if (aim) { this.goTo(aim.to, true); this.aimed = { x: mx, y: my, t: pressAt, n: 1, frame: aim.frame }; }   // over to what it points at
-        else if (twice(this.aimed, this.aimed?.t)) {   // and a double or triple click on it does what one on the thing itself does
+        else if (twice(this.aimed, this.aimed?.t)) {   // a double or triple click on an arrow on the edge does what one on the thing itself does (first: the arrow stays there while the map glides)
           const a = this.aimed, frame = a.frame || tapped.h?.on() && tapped.h.frame; a.t = pressAt; tap.n = ++a.n;
           if (a.n < 4 && frame) frame();
           tap.n = 0;
         }
+        else if (aim) { this.goTo(aim.to, true); this.aimed = { x: mx, y: my, t: pressAt, n: 1, frame: aim.frame }; }   // over to what it points at
         else if (pl && (!hp || hp === pl || pl._d <= hp._d)) this.click(pl, e);   // unless another marker is nearer
         else if (hp) this.click(hp, e);
         else if (net) this.click({ net, tab: (Logistics.byId?.get(net)?.kind || "belt") + "s" }, e);
@@ -1494,12 +1495,17 @@ class MapView {
         const right = lg.x + gap - x, below = lg.y + gap - y, fitsR = lg.x + 40 < r.width, fitsB = lg.y + 40 < r.height;
         if (fitsR && (right <= below || !fitsB)) x += right; else if (fitsB) y += below;
       }
+      // the player's on top of the selection's: beside it, along the edge towards the middle
+      // (the other way if that's behind the legend)
+      const by = sel === 2 && this.aims.find(a => Math.hypot(a.tx - x, a.ty - y) < 26);
+      if (by && side) y = by.ty + (by.ty < cy || x < lg.x + gap && by.ty - 26 < lg.y + gap ? 26 : -26);
+      else if (by) x = by.tx + (by.tx < cx || y < lg.y + gap && by.tx - 26 < lg.x + gap ? 26 : -26);
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx)); ctx.globalAlpha = sel ? 1 : 0.5;
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-21, -10); ctx.lineTo(-16, 0); ctx.lineTo(-21, 10); ctx.closePath();
       ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke(); ctx.fillStyle = "#fa9549"; ctx.fill(); ctx.restore();
       if (o.label) this.tag(o.label, w => side ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
-        : [Math.max(y - Math.sign(dy) * 38 < lg.y + gap ? lg.x + 4 : 4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * 38], sel);
-      if (sel) this.aims.push({ x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y }, frame: sel === 2 && (() => this.locate(this.picked?.id, true)) });
+        : [Math.max(y - Math.sign(dy) * 38 < lg.y + gap ? lg.x + 4 : 4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * (by ? 62 : 38)], sel);
+      if (sel) this.aims.push({ tx: x, ty: y, x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y }, frame: sel === 2 && (() => this.locate(this.picked?.id, true)) });
     }
   }
   // what lies over the map (canvas px): the note, all along the top down to `top`, and the legend, the top-left corner out to x, y
