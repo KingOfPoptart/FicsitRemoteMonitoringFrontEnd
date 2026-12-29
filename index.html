@@ -8,7 +8,7 @@
 <style>
   :root {
     --bg: #14171c; --panel: #1c2027; --panel-2: #232831; --panel-3: #1f242c; --line: #2f3540;
-    --text: #e6e8eb; --muted: #8c94a1; --accent: #fa9549; --accent-dim: #fa954933;
+    --text: #e6e8eb; --muted: #8c94a1; --accent: #fa9549; --accent-dim: #fa954933; --accent-hover: #fa95491f; --accent-sel: #fa954957;   /* under the mouse: a hint of orange; selected: a lot */
     --ok: #5fcf80; --warn: #f2c14e; --bad: #ef5f5f; --info: #5fa8ef; --driven: #c39cf7;
     --head1: 34px;
     --serious: #ec835a; --track: #2f3540;
@@ -24,7 +24,7 @@
   h1 { margin: 0; font-size: 18px; letter-spacing: .02em; flex: 0 0 auto; }
   h1 span { color: var(--accent); }
   /* wrap as one block below the logo/tabs before the live clock is pushed down */
-  .stats { display: flex; gap: 18px; flex-wrap: wrap; flex: 0 1 auto; min-width: min-content; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; flex: 0 1 auto; min-width: min-content; font-variant-numeric: tabular-nums; }
   .stat b { font-size: 16px; margin-right: 4px; }
   .stat.fuse-cycle { cursor: pointer; border-radius: 3px; padding: 2px 4px; margin: -2px -4px; }
   .stat.fuse-cycle:hover { background: var(--accent-dim); }
@@ -37,7 +37,7 @@
   button.b.update.ready { color: var(--ok); border-color: var(--ok); }
   button.b.update.bad { color: var(--bad); border-color: var(--bad); }
   button.b.update.busy, button.b.update.muted { color: var(--muted); border-color: var(--line); cursor: default; }
-  .conn { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .conn { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
   .dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .dot.bad { background: var(--bad); }
@@ -58,28 +58,10 @@
   main { padding: 12px 20px 20px; }
 
   /* table with sort row + filter row in the sticky header */
-  .table-wrap { overflow: auto; max-height: 52vh; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .table-wrap { overflow: auto; overflow-anchor: none; max-height: 52vh; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
   table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
   table.fixed { table-layout: fixed; }
   th, td { padding: 7px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
-  /* fixed row height (resizable): text wraps inside the row and is clamped to the lines that fit;
-     cargo stays on one line until its row is clicked open, which lets that row grow */
-  #tbody td { height: var(--row-h, 60px); vertical-align: middle; padding-top: 5px; padding-bottom: 5px; }
-  td .cell { white-space: normal; overflow-wrap: anywhere; overflow: hidden;
-             display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--row-lines, 2); }
-  td.num .cell, td .pill, td .type { white-space: nowrap; }
-  td .pill + .muted { font-size: 12px; }
-  td.cargo .cell { display: block; white-space: nowrap; text-overflow: ellipsis; }
-  td.fuel .cell { display: block; white-space: nowrap; overflow-wrap: normal; }
-  td.vid .cell { -webkit-line-clamp: unset; display: block; line-height: 1.3; }
-  td.vid .vname { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  td.vid .sub { font-size: 12px; line-height: 15px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
-  tr.cargo-open td.cargo .cell { white-space: normal; -webkit-line-clamp: unset; }
-  table.measuring td .cell { display: block; white-space: nowrap; }
-  #tbody td:first-child { position: relative; }
-  .rh { position: absolute; left: 0; right: 0; bottom: -4px; height: 8px; cursor: row-resize; z-index: 1; }
-  .rh:hover, .rh.dragging { background: linear-gradient(transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
-  body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-select: none !important; }
   .cargo-pop { position: fixed; z-index: 30; min-width: 180px; max-width: 360px; padding: 6px 4px; border-radius: 8px;
                background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 10px 30px #000a;
                pointer-events: none; display: none; font-size: 13px; }
@@ -101,7 +83,6 @@
   .cargo-pop .mp-why small { font-weight: 400; color: var(--muted); font-size: 11px; }
   .cargo-pop .mp-why.bad { --c: var(--bad); } .cargo-pop .mp-why.serious { --c: var(--serious); }
   .cargo-pop .mp-why.info { --c: var(--info); } .cargo-pop .mp-why.muted { --c: var(--muted); }
-  tr.cargo-open td.cargo { color: var(--text); box-shadow: inset 2px 0 0 #fa954980; }
   tr.sort-row th { overflow: hidden; text-overflow: ellipsis; }
   .rz { position: absolute; top: 0; right: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 3; }
   .rz::after { content: ""; position: absolute; top: 8px; bottom: 8px; right: 3px; width: 1px; background: var(--line); }
@@ -115,10 +96,10 @@
   th .arrow { color: var(--accent); margin-left: 4px; }
   tr.filter-row th { top: var(--head1); padding: 4px 6px 7px; background: var(--panel-2); border-bottom: 2px solid var(--line); }
   tr.filter-row th.active { box-shadow: inset 0 -2px 0 var(--accent); }
-  .f-input, .f-select, .f-multi { width: 100%; min-width: 80px; background: var(--panel-3); color: var(--text);
+  .f-input, .f-multi { width: 100%; min-width: 80px; background: var(--panel-3); color: var(--text);
           border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font: inherit; font-size: 12px; height: 26px; }
   .f-input::placeholder { color: #6b7380; }
-  .f-input:focus, .f-select:focus, .f-multi:focus { outline: none; border-color: var(--accent); }
+  .f-input:focus, .f-multi:focus { outline: none; border-color: var(--accent); }
   .f-active { border-color: var(--accent); color: var(--accent); }
   .f-multi { text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .f-multi::after { content: "▾"; color: var(--muted); }
@@ -149,9 +130,9 @@
 
   td.num, th.num { text-align: right; }
   tbody tr { cursor: pointer; }
-  tbody tr:hover, tbody tr.hl { background: var(--accent-dim); }
-  tbody tr.hl td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-  .route .next { font-weight: 600; }
+  :where(html:not(.still)) tbody tr:hover, tbody tr.hl { background: var(--accent-hover); }   /* .still: nothing is hovered (see onLeave) */
+  tbody tr.sel { background: var(--accent-sel); }
+  tbody tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   .muted { color: var(--muted); }
   .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
   .s-moving { background: #5fcf8022; color: var(--ok); }
@@ -159,7 +140,8 @@
   .s-stopped { background: #8c94a122; color: var(--muted); }
   .s-driven { background: #c39cf722; color: var(--driven); }
   .s-error { background: #ef5f5f22; color: var(--bad); }
-  #tab-vehicles td .type { white-space: normal; overflow-wrap: normal; }   /* "Factory Cart" on two lines rather than a wider column */
+  #tab-vehicles td { line-height: 1.35; } #tab-vehicles .fixed td { white-space: normal; } #tab-vehicles .fixed td .with-icon, #tab-vehicles .fixed td.cargo { white-space: nowrap; }
+  .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
   .type { display: inline-flex; align-items: center; gap: 7px; }
   .vimg { width: 28px; height: 28px; object-fit: contain; margin: -6px 0; flex: none; }
   .popover .vimg { width: 24px; height: 24px; margin: -4px 0; }
@@ -172,14 +154,9 @@
   .with-icon.recipe { white-space: normal; }
   .with-icon.recipe .icon { flex: none; }
 
-  .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 16px 0 8px; }
-  .map-head h2 { margin: 0; font-size: 15px; }
-  .map-head .hint { color: var(--muted); font-size: 12px; }
   .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 4px; }
   .legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-  .map-head .btns { display: flex; flex-wrap: wrap; gap: 6px; }
-  .map-head .map-info { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: -2px; }
   button.b { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
              padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   button.b:hover:not(:disabled) { border-color: var(--accent); }
@@ -228,7 +205,7 @@
   .seg button:first-child { border-left: none; }
   .seg button:hover { color: var(--text); background: var(--panel-3); }
   .seg button.on { color: var(--text); background: var(--accent-dim); box-shadow: inset 0 -2px 0 var(--accent); }
-  .seg button.hl { color: var(--text); background: rgba(250,149,73,.2); box-shadow: inset 0 -2px 0 #fa9549; }
+  .seg button.hl:not(.on) { color: var(--text); background: var(--accent-hover); box-shadow: inset 0 -2px 0 #fa954980; }
   .seg button .n { color: var(--muted); font-size: 11px; }
   .seg button .sw { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
@@ -274,18 +251,16 @@
   /* simple sortable tables */
   .dtw { max-height: 60vh; background: var(--panel); }
   .dtw.tall { max-height: 70vh; }
-  /* Production/Power tables reuse the Vehicles header (tr.sort-row, .rz); no filter row under it, so it carries the bottom rule */
+  /* no filter row under the header: it carries the bottom rule */
   table.dt tr.sort-row th { border-bottom: 2px solid var(--line); }
   table.dt tr.sort-row:has(+ tr.filter-row) th { border-bottom: none; }
   table.dt tr.filter-row th { position: sticky; top: var(--head1); z-index: 2; cursor: default; text-transform: none; letter-spacing: 0; }
   table.dt .f-multi .sw, table.dt td .sw, .popover .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   table.dt.fixed td { overflow: hidden; text-overflow: ellipsis; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
-  table.dt tr.sel { background: var(--accent-dim); }
-  /* rows related to the clicked item: blue edge = makes it, orange = uses it; the rest fade */
+  /* rows related to the clicked item: blue edge = makes it, orange = uses it */
   table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }
   table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--s2); }
-  table.dt tbody.focus tr:not(.rel-make):not(.rel-use) { opacity: .45; }
   .focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 8px; }
   .focus-bar:empty { display: none; }
   .focus-bar .key { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid; display: inline-block; }
@@ -293,7 +268,6 @@
   .focus-bar .b { margin-left: auto; }
   .f-multi.pick { width: auto; min-width: 150px; max-width: 220px; }
   .popover label .icon.sm { margin: -2px 0; }
-  table.dt tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   table.dt .io { white-space: nowrap; line-height: 1.5; }
   table.dt .io .icon.sm { margin: 0 2px 0 4px; }
   table.dt .stuck { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
@@ -312,6 +286,9 @@
   .mv-pl { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; white-space: nowrap; overflow: hidden; }
   .mv-pl svg { flex: none; color: #22d3ee; }
   .mv-pl .n { color: var(--muted); font-size: 11px; }
+  .mv-pl .t { display: grid; text-align: center; }
+  .mv-pl .t > * { grid-area: 1 / 1; }
+  .mv-pl .t > :not(.cur) { visibility: hidden; }
   .mv-pl:disabled, .mv-ways:disabled { opacity: .5; cursor: default; }
   .mv-box { position: relative; }
   .mv-box canvas { width: 100%; height: 62vh; min-height: 320px; display: block; border-radius: 8px; border: 1px solid var(--line);
@@ -331,10 +308,12 @@
   .mv-menu .mv-sw .icon.sm, .mv-menu .mv-sw .vimg { width: 18px; height: 18px; margin: 0; }
   .mv-menu .pop-list { max-height: 60vh; }
   .mv-menu .pop-group { cursor: pointer; user-select: none; }
-  /* the exploration map's header keeps one height whether or not something is picked (no map resize on click) */
-  .g-map > .card-head { min-height: 30px; align-items: center; flex-wrap: nowrap; }
-  .g-map #pgNodeFilter { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .g-map #pgNodeFilter .b { padding: 2px 8px; font-size: 11px; margin-left: 4px; }
+  /* the Exploration header keeps one height whether or not something is picked (nothing under it moves on click) */
+  .g-world > .card-head { min-height: 30px; align-items: center; flex-wrap: nowrap; }
+  .g-world #pgNodeFilter { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .g-world #pgNodeFilter:has(.b) { display: flex; align-items: center; gap: 4px; }   /* a long list is cut short, not its button */
+  .g-world #pgNodeFilter b { overflow: hidden; text-overflow: ellipsis; }
+  .g-world #pgNodeFilter .b { padding: 2px 8px; font-size: 11px; margin-left: 4px; flex: none; }
   .mv-menu .pop-group:hover { color: var(--accent); }
   .mv-menu .pop-foot { gap: 8px; }
 
@@ -371,6 +350,7 @@
     .onescreen .lc.lc-fill .lc-box svg { position: absolute; top: 0; left: 0; }
     #tab-production .f-input.search { width: 170px; }
     #tab-production .pgrid { grid-template-columns: minmax(0, 1fr); }
+    #tab-vehicles .v-list { flex: 1; }
     #tab-production .p-items { flex: 1; } #tab-production .p-mach { flex: 1.25; }
     #tab-production .p-detail { flex: 0.9; overflow-y: auto; }
     #tab-production .p-detail.none { flex: 0 0 auto !important; } #tab-production .p-detail.none #pChart { display: none; }
@@ -398,15 +378,13 @@
     #tab-power .w-row > .w-break { overflow-y: auto; }
     .sw-feed { color: var(--muted); font-size: 12px; } .sw-ctrl { font-size: 12px; }
     #wUnits td { white-space: normal; line-height: 1.35; }   /* wrap long fuel / controls text instead of cutting it */
-    .lg-tab .pgrid { grid-template-columns: minmax(0, 1fr); }
+    .lg-tab .pgrid, #tab-vehicles .pgrid { grid-template-columns: minmax(0, 1fr); }
     .sw-lift { display: inline-block; width: 10px; height: 10px; border-radius: 2px; outline: 1px solid #0d1013; flex: none; }
     .lg-tab .lg-nets, .lg-tab .lg-store { flex: 1; }
     .lg-tab .lg-row { flex: 0.75; min-height: 0; display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 12px; }
     #tab-belts .lg-row { grid-template-columns: minmax(0, 1fr); }
-    .lg-tab .hb.click { cursor: pointer; border-radius: 4px; } .lg-tab .hb.click:hover { background: #ffffff0d; }
+    .lg-tab .hb.click { cursor: pointer; border-radius: 4px; }
     .lg-tab .lg-row > .card { margin: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 10px 12px; }
-    .lg-tab table.dt tr.link, #tab-inventory table.dt tr.link { background: color-mix(in srgb, var(--accent) 7%, transparent); }   /* linked to the selected row in the other table */
-    .lg-tab table.dt tr.link td:first-child, #tab-inventory table.dt tr.link td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
     .lg-store td { white-space: normal; line-height: 1.35; } .lg-store .nowrap { white-space: nowrap; }
     #tab-inventory .pgrid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
     #tab-inventory .iv-players, #tab-inventory .iv-depot { flex: 1; }
@@ -433,9 +411,6 @@
   .xp-btn:hover { color: var(--accent); border-color: var(--accent); opacity: 1; }
   .card.has-xp > .card-head { padding-right: 34px; }
   .card.has-xp > .mapview .mv-head { padding-right: 34px; }
-  .vt-table > .xp-btn { top: 12px; right: 0; }   /* beside the table's title, like the cards */
-  .vt-head .b { margin-left: auto; } .vt-table.has-xp > .vt-head { padding-right: 34px; }
-  .xp-on > .vt-head { margin-top: 0; }
   body.xp-open { overflow: hidden; }
   body.xp-open::before { content: ""; position: fixed; inset: 0; background: rgba(8, 10, 13, .72); z-index: 14; }
   .xp-on { position: fixed !important; inset: 14px; z-index: 15; margin: 0 !important; display: flex !important; flex-direction: column;
@@ -562,9 +537,10 @@
   }
   .lay-extra { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
   .lay-hit { cursor: pointer; border-radius: 3px; }
-  .lay-hit:hover { background: var(--accent-dim); }
+  tbody tr, .hb, .lay-hit { touch-action: manipulation; }   /* double taps are ours, not the browser's zoom */
+  .mv-box canvas { touch-action: none; }   /* and so are drags and pinches on the map */
+  :where(html:not(.still)) .lay-hit:hover { background: var(--accent-hover); } .lay-hit.on { background: var(--accent-sel); }
   #tab-power .hb[data-key] { cursor: pointer; border-radius: 4px; }
-  #tab-power .hb[data-key]:hover { background: var(--accent-dim); }
   .sw-line { display: inline-block; width: 16px; height: 4px; border-radius: 2px; flex: none; }
   .stack { display: flex; gap: 2px; height: 10px; margin: 8px 0 4px; }
   .stack i { display: block; min-width: 3px; border-radius: 2px; }
@@ -605,7 +581,6 @@
   .ms .m.got { color: var(--ok); border-color: #5fcf8044; background: #5fcf8012; }
   .ms .m[data-sch]:hover { border-color: var(--accent); color: var(--text, #e6e8eb); }   /* hover = what it unlocks */
   .hb[data-node] { cursor: pointer; border-radius: 4px; }
-  .hb.on { background: var(--accent-dim); }
   .pg-pick-icon { position: relative; flex: none; width: 18px; height: 18px; }
   .pg-pick-icon input { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; margin: 0; accent-color: var(--accent); opacity: 0; }
   .hb[data-node]:hover .pg-pick-icon input, .pg-pick-icon input:focus-visible { opacity: 1; }
@@ -643,7 +618,9 @@
   /* horizontal bars */
   .hbars { display: flex; flex-direction: column; gap: 2px; }
   .hb { display: grid; grid-template-columns: minmax(150px, 38%) 1fr auto; align-items: center; gap: 10px; padding: 4px 0; font-size: 13px; }
-  .hb:hover { background: #ffffff08; }
+  :where(html:not(.still)) .hb:hover { background: #ffffff08; }
+  :where(html:not(.still)) :is(.hb[data-node], #tab-power .hb[data-key], .hb.click):hover, .hb.hl { background: var(--accent-hover); }   /* one that can be selected */
+  .hb.on, .hb.on:hover, #tab-power .hb.on[data-key] { background: var(--accent-sel); }
   .hb-label { min-width: 0; overflow: hidden; }
   .hb-track { position: relative; height: 12px; }
   .hb-track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; }
@@ -774,10 +751,10 @@ function showPopAt(html, x, y) {
 
 // ---- cut-off text ------------------------------------------------------------------
 // Any text shortened with "…" (table cells and headers, bar labels, tiles, phase names) shows in full on hover.
-// The Vehicles table and the Production machine rows have their own richer hover popups, so they're skipped.
-const CLIPPABLE = "table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
+// The Production machine rows have their own richer hover popup, so they're skipped.
+const CLIPPABLE = ".clamp, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
 document.addEventListener("mousemove", e => {
-  if (e.target.closest("#tbody, #pMachines tbody, canvas, .popover, .cargo-pop")) return;
+  if (e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
   const el = e.target.closest(CLIPPABLE);
   const clipped = el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
   if (clipped && el.textContent.trim()) {
@@ -787,12 +764,12 @@ document.addEventListener("mousemove", e => {
 });
 
 // ---- expand any panel to full screen ------------------------------------------------
-// Every panel (cards, the Vehicles table) gets a button in its top-right corner that makes it fill the
+// Every panel gets a button in its top-right corner that makes it fill the
 // window over a dimmed page; the same button (or Esc) puts it back. Maps, charts and tables follow the new size.
 const XP_ICON = { open: '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
                   close: '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' };
 function addExpanders() {
-  for (const el of document.querySelectorAll("main.tab .card, .vt-table")) {
+  for (const el of document.querySelectorAll("main.tab .card")) {
     if (el.querySelector(":scope > .xp-btn")) continue;
     el.classList.add("has-xp");
     const b = document.createElement("button");
@@ -851,13 +828,14 @@ function setConn(ok, msg) {
 // header height, for tabs laid out to fit one screen (CSS var --hdr)
 const setHdr = () => document.documentElement.style.setProperty("--hdr", document.querySelector("header").offsetHeight + "px");
 new ResizeObserver(setHdr).observe(document.querySelector("header"));   // stats can wrap the header
-function showTab(tab) {
+function showTab(tab, back) {   // back: the browser's Back or Forward brought us here
   tab = OLD_TABS[tab] || tab;
   if (!TABS[tab]) tab = "overview";
   MapView.carry(tab);   // the new tab's map keeps the same spot and zoom
   activeTab = tab;
   try { localStorage.setItem("ft.tab", tab); } catch {}
-  if (location.hash.slice(1) !== tab) window.history.replaceState(null, "", "#" + tab);
+  // each tab is a step Back can retrace (not the first one shown, nor a hash that had to be put right)
+  if (location.hash.slice(1) !== tab) window.history[back || !location.hash ? "replaceState" : "pushState"](null, "", "#" + tab);
   document.title = `${TABS[tab]} · FICSIT Monitor`;
   for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
   for (const m of document.querySelectorAll("main.tab")) m.hidden = m.id !== "tab-" + tab;
@@ -867,13 +845,14 @@ function showTab(tab) {
   const mods = { overview: Overview, production: Production, power: Power, belts: BeltsTab, pipes: PipesTab, vehicles: Vehicles, sink: SinkTab, progression: Progression, inventory: InventoryTab };
   setExpanded(null);   // leaving a tab closes any full-screen panel
   for (const [k, m] of Object.entries(mods)) k === tab ? m.show() : m.hide();
+  setHdr();   // again: showing the tab may have filled in its stats, in the same breath (no resize to observe)
   addExpanders();
   Resize.scan();   // drag handles between the panels this tab just built
   wakePolls();   // catch up whatever this tab needs (its own polls, the shared map data) right away
   for (const m of MapView.all) if (m.tab === tab) m.resize();   // the map shows on its carried-over view in the very first frame
 }
 $("tabs").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
-addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+addEventListener("hashchange", () => showTab(location.hash.slice(1), true));
 
 </script>
 <script src="/js/overview.js"></script>

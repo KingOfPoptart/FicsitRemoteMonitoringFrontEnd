@@ -1,5 +1,5 @@
 // Inventory tab: what every player is carrying (FRM getPlayer) beside what's in the Dimensional Depot (getCloudInv).
-// The two are linked by item: each table shows the other's amount, and clicking an item marks it in both.
+// The two are linked by item: each table shows the other's amount.
 "use strict";
 
 const InventoryTab = (() => {
@@ -21,7 +21,7 @@ const InventoryTab = (() => {
   const itemCell = r => `<span class="with-icon">${icon(r.name, "icon sm")}${esc(r.name)}</span>`;
   const stacksCell = r => `<span class="cell-split"><b>${fmtNum(stacks(r))}</b><span class="muted sub">× ${fmtNum(r.stack)}</span></span>`;
   const other = n => n ? fmtNum(n) : `<span class="muted">–</span>`;
-  const rowClass = (r, t) => r.name !== picked ? "" : pickedIn === t ? "sel" : "link";
+  const rowClass = (r, t) => r.name === picked && pickedIn === t ? "sel" : "";
 
   async function load() {
     const [p, c] = await Promise.allSettled([getJSON("getPlayer"), getJSON("getCloudInv")]);
@@ -41,9 +41,11 @@ const InventoryTab = (() => {
   }
 
   function pick(name, from) {   // same item again clears the selection
-    if (picked === name && pickedIn === from) picked = pickedIn = null; else { picked = name; pickedIn = from; }
+    tap(from + name, { on: () => picked === name && pickedIn === from, pick: () => select(name, from), clear: () => select(null, null) });
+  }
+  function select(name, from) {
+    picked = name; pickedIn = from;
     render();
-    if (picked) (from === "p" ? $("ivDepot") : $("ivPlayers")).scrollTop = 0;   // it's pinned to the top of the other table
   }
 
   function render() {
@@ -94,7 +96,7 @@ const InventoryTab = (() => {
         filter: { value: r => r.depot ? "In The Depot" : "Not In The Depot", noun: "", all: () => [{ value: "In The Depot" }, { value: "Not In The Depot" }], ord: true },
         cell: r => other(r.depot) },
     ], { sortKey: "player", dir: 1, storeKey: "iv.p", empty: "Nobody is carrying anything.", onFilter: render,
-         pin: r => pickedIn === "d" && r.name === picked ? 0 : 1,
+         key: r => r.player + "\n" + r.name, isSel: r => pickedIn === "p" && r.name === picked,
          rowAttrs: r => `data-item="${esc(r.name)}" class="${rowClass(r, "p")}"` });
     dTable = new DataTable($("ivDepot"), [
       { key: "name", label: "Item", minW: 160, val: r => r.name, filter: itemFilter, cell: itemCell },
@@ -111,7 +113,7 @@ const InventoryTab = (() => {
         filter: { value: r => r.carried ? "Carried" : "Not Carried", noun: "", all: () => [{ value: "Carried" }, { value: "Not Carried" }], ord: true },
         cell: r => other(r.carried) },
     ], { sortKey: "name", dir: 1, storeKey: "iv.d", empty: "Nothing uploaded yet.", onFilter: render,
-         pin: r => pickedIn === "p" && r.name === picked ? 0 : 1,
+         key: r => r.name, isSel: r => pickedIn === "d" && r.name === picked,
          rowAttrs: r => `data-item="${esc(r.name)}" class="${rowClass(r, "d")}"` });
 
     root.addEventListener("click", e => {
