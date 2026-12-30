@@ -45,6 +45,9 @@ const InventoryTab = (() => {
   }
   function select(name, from) {
     picked = name; pickedIn = from;
+    // the other table lists the same item: who carries what's in the depot, what the depot holds of what's carried
+    if (name) (from === "p" ? dTable : pTable).relate({ test: r => r.name === name, html: `${icon(name, "icon sm")}<b>${esc(name)}</b>` });
+    else { pTable.relate(); dTable.relate(); }
     render();
   }
 
@@ -61,9 +64,9 @@ const InventoryTab = (() => {
       <div class="tile click${limitOn ? " on" : ""}" data-fill="At Limit" title="Show only depot items that can't take any more uploads"><div class="t-label">At the limit</div><div class="t-val">${fmtNum(atLimit)}</div><div class="t-sub">click to list them</div></div>`;
     if (loaded) { pTable.render(carried); dTable.render(depot); }
     $("ivPClear").disabled = !pTable.hasFilters();
-    $("ivPCount").textContent = `${pTable.filtered.length} of ${carried.length}`;
+    $("ivPCount").textContent = `${pTable.shown.length} of ${carried.length}`;
     $("ivDClear").disabled = !dTable.hasFilters();
-    $("ivDCount").textContent = `${dTable.filtered.length} of ${depot.length}`;
+    $("ivDCount").textContent = `${dTable.shown.length} of ${depot.length}`;
     $("statsInv").innerHTML = !loaded ? "" : `<span class="stat"><b>${online}</b>online</span><span class="stat"><b>${fmtNum(items)}</b>items carried</span>` +
       `<span class="stat"><b>${fmtNum(depot.length)}</b>in the depot</span>` + (atLimit ? `<span class="stat" style="color:var(--warn)"><b>${atLimit}</b>at the limit</span>` : "");
   }

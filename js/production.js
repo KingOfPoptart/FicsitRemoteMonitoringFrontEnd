@@ -27,7 +27,7 @@ const Production = (() => {
     try { return { ...d, ...JSON.parse(localStorage.getItem("pt.ui") || "{}") }; } catch { return d; } })();
   const saveUi = () => { try { localStorage.setItem("pt.ui", JSON.stringify(ui)); } catch {} };
   let itemTable, machineTable, chart, map, selMachine = null;
-  const relation = (m, item = selected) => !item ? null : m.outputs.some(o => o.name === item) ? "make" : m.inputs.some(i => i.name === item) ? "use" : null;
+  const relation = (m, item = selected || machineTable?.rel?.item) => !item ? null : m.outputs.some(o => o.name === item) ? "make" : m.inputs.some(i => i.name === item) ? "use" : null;
   // every production machine / extractor in the game, for the Building filter (ones you haven't built are greyed out)
   const GAME_BUILDINGS = ["Smelter", "Foundry", "Constructor", "Assembler", "Manufacturer", "Refinery", "Packager", "Blender",
     "Particle Accelerator", "Converter", "Quantum Encoder", "Miner Mk.1", "Miner Mk.2", "Miner Mk.3", "Water Extractor",
@@ -183,23 +183,28 @@ const Production = (() => {
         unlocked: r.Unlocked, alt: /^Alternate:/i.test(r.Name || ""),
         ins: (r.Ingredients || []).map(i => ({ name: i.Name, rate: i.FactoryRate })), outs: (r.Products || []).map(p => ({ name: p.Name, rate: p.FactoryRate })) }))
         .filter(r => r.building);
-      if (selected) renderDetail();
+      if (detail()) renderDetail();
     } catch {}
   }
 
   const isShort = it => it.net < -Math.max(0.01, it.prod * 0.015);
   const count = groups => [...groups.values()].reduce((a, g) => a + g.n, 0);
 
+  // the item the details and the history are about: the selected one, or the one whose machines the Machines table lists
+  // (so picking one of those machines leaves them, and the tables, where they are)
+  const detail = () => selected || machineTable?.rel?.item || "";
+  let histItem = "";
   async function pollHistory() {
-    if (!selected) { chart.emptyText = "Click an item to see its history and machines."; return chart.update(null); }
+    const item = histItem = detail();
+    if (!item) { chart.emptyText = "Click an item to see its history and machines."; return chart.update(null); }
     chart.emptyText = "No history yet — the server records it while it runs.";
     try {
-      const range = ui.range, item = selected;
+      const range = ui.range;
       const h = await (await fetch(`/hist/production?mins=${range}`, { cache: "no-store" })).json();
-      if (range !== ui.range || item !== selected) return;   // a newer request replaced this one
-      const it = h.items[selected];
+      if (range !== ui.range || item !== detail()) return;   // a newer request replaced this one
+      const it = h.items[item];
       const zeros = h.t.map(() => 0);
-      chart.unit = unitOf(selected);
+      chart.unit = unitOf(item);
       chart.update({ t: h.t, interval: h.interval, series: [
         { key: "p", name: "Produced", color: "var(--s1)", values: it ? it.p : zeros },
         { key: "c", name: "Consumed", color: "var(--s2)", values: it ? it.c : zeros },
@@ -247,7 +252,7 @@ const Production = (() => {
                                    run: on => { machineTable.sort = on ? { key: "status", dir: 1 } : { key, dir }; } });
   const TILE_ACTS = {
     // "Machines" is a reset, so it's never shown as active
-    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; selMachine = null; ui.mode = "all"; pollHistory(); } },
+    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; selMachine = null; itemTable.relate(); machineTable.relate(); ui.mode = "all"; } },
     production: bldAct(false), extractors: bldAct(true),
     working: statusAct(() => WORKING), partial: statusAct(() => ["partial"]), backed: statusAct(() => ["backed"]),
     stopped: statusAct(() => STOPPED),
@@ -334,10 +339,10 @@ const Production = (() => {
   }
 
   function renderDetail() {
-    const it = items.get(selected);
-    $("pDetailTitle").innerHTML = selected ? `${icon(selected)}<span>${esc(selected)}</span>` : "Item details";
-    $("pDetailTitle").closest(".p-detail").classList.toggle("none", !selected);   // nothing picked: a one-line strip, the tables get the room
-    if (!it) { $("pDetailBody").innerHTML = `<p class="muted">${selected ? `No machine produces or consumes ${esc(selected)} right now.` : "Click an item in the Items table to see where it's produced and consumed, and to highlight those machines."}</p>${selected ? recipeList(selected) : ""}`; return; }
+    const item = detail(), it = items.get(item);
+    $("pDetailTitle").innerHTML = item ? `${icon(item)}<span>${esc(item)}</span>` : "Item details";
+    $("pDetailTitle").closest(".p-detail").classList.toggle("none", !item);   // nothing picked: a one-line strip, the tables get the room
+    if (!it) { $("pDetailBody").innerHTML = `<p class="muted">${item ? `No machine produces or consumes ${esc(item)} right now.` : "Click an item in the Items table to see where it's produced and consumed, and to highlight those machines."}</p>${item ? recipeList(item) : ""}`; return; }
     const u = unitOf(it.name);
     const lines = (g, verb) => {
       const rows = [...g.values()].sort((a, b) => b.cur - a.cur);
@@ -361,13 +366,10 @@ const Production = (() => {
     machineTable.body.classList.toggle("focus", !!selected);
     machineTable.render(visibleMachines());
     const vm = machineTable.filtered;   // after the column filters: what the map shows
-    $("pItemCount").textContent = `${itemTable.filtered.length} of ${items.size}`;
+    $("pItemCount").textContent = `${itemTable.shown.length} of ${items.size}`;
     $("pItemClear").disabled = !itemTable.hasFilters();
-    $("pClear").disabled = !(machineTable.hasFilters() || selected || selMachine);
-    const mk = vm.filter(m => relation(m) === "make").length, us = vm.filter(m => relation(m) === "use").length;
-    $("pMachCount").textContent = `${vm.length} of ${machines.length}`;
-    $("pFocus").innerHTML = selected ? `<span class="key make"></span>${mk} produce · <span class="key use"></span>${us} consume ${icon(selected, "icon sm")}<b>${esc(selected)}</b>
-      <span class="muted">— marked in this table and ringed on the map</span>` : "";
+    $("pClear").disabled = !machineTable.hasFilters();
+    $("pMachCount").textContent = `${machineTable.shown.length} of ${machines.length}`;
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
     for (const m of vm) if (m.loc) {
       const key = byType.has("b:" + m.building) ? "b:" + m.building : "b:Other";
@@ -381,6 +383,7 @@ const Production = (() => {
       () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); });
     emphasize();
     renderDetail();
+    if (detail() !== histItem) pollHistory();
   }
 
   // on the map: the selected machine, or the machines that produce (blue) and consume (orange) the selected item, ringed;
@@ -390,13 +393,17 @@ const Production = (() => {
     const rings = item => new Map(machineTable.filtered.filter(m => relation(m, item)).map(m => [m.id, relation(m, item) === "make" ? "var(--s1)" : "var(--s2)"]));
     map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]]) : selected && rings(selected), preview && preview !== selected && rings(preview));
   }
+  const byId = id => machines.find(m => m.id === id);
   function setPreview(item) { if (item !== preview) { preview = item; emphasize(); } }
   // one thing is selected at a time: an item (its details, history and machines), a machine, or nothing
   function select(kind, id) {
-    const item = selected;
     selected = kind === "item" ? id : ""; selMachine = kind === "machine" ? id : null;
+    // the other table lists what goes with it: an item's producers and consumers, a machine's inputs and outputs
+    const n = (k, noun) => { const c = machineTable.filtered.filter(m => relation(m, id) === k).length; return ` <span class="key ${k}"></span>${c} ${noun}${c === 1 ? "" : "s"}`; };
+    if (selected) machineTable.relate({ item: id, test: m => relation(m, id), html: () => `${icon(id, "icon sm")}<b>${esc(id)}</b>${n("make", "producer")}${n("use", "consumer")}` });   // (the name first: it's what's left when there's little room)
+    else if (selMachine) { const m = byId(id); itemTable.relate({ test: r => relation(byId(id) || m, r.name), html: `${icon(m.building, "icon sm")}<b>${esc(m.building)}</b>${m.recipe ? ` <span class="muted">${esc(m.recipe)}</span>` : ""}` }); }
+    else { itemTable.relate(); machineTable.relate(); }
     render();
-    if (selected !== item) pollHistory();
   }
   function pick(kind, id, fromMap = false) {
     tap(kind + " " + id, { on: () => (kind === "item" ? selected : selMachine) === id, clear: () => select(null), frame: () => map.fitEmphasis(),
@@ -445,9 +452,10 @@ const Production = (() => {
     if (s?.kind === "starved") return Pop.why("serious", `Starved: ${s.items.map(i => esc(i.name) + lost(i)).join(", ")}`);
     return m.outputs[0] ? Pop.why("muted", `Catching up, buffers OK${lost(m.outputs[0])}`) : "";
   }
+  const popHead = (m, st = M_STATUS[m.status]) => Pop.head(m.building, { id: shortId(m.id), sub: m.recipe ? esc(m.recipe) : "no recipe", status: st.label, color: st.color });
   function machinePop(m) {
     const st = M_STATUS[m.status], out = m.outputs[0];
-    let html = Pop.head(m.building, { id: shortId(m.id), sub: m.recipe ? esc(m.recipe) : "no recipe", status: st.label, color: st.color }) + whyPop(m);
+    let html = popHead(m) + whyPop(m);
     if (m.extractor && out) {
       const h = extHist[m.id], base = EXTRACT_BASE[m.building], clock = m.clock || 100;
       const lately = h?.m10 ?? out.cur, unused = Math.max(0, out.max - lately);
@@ -490,12 +498,11 @@ const Production = (() => {
       <div class="pgrid">
         <div class="pcol">
           <section class="card p-items"><div class="card-head"><h2>Items</h2><span class="hint" id="pItemCount"></span>
-            <span class="hint">per minute, fluids in m³ · click an item for its details and machines, double-click to go to them, triple-click to zoom</span>
+            <span class="hint">per minute, fluids in m³</span>
             <button class="b" id="pItemClear">Clear filters</button></div>
             <div class="table-wrap dtw" id="pItems"></div></section>
           <section class="card p-mach"><div class="card-head"><h2>Machines</h2><span class="hint" id="pMachCount"></span>
               <button class="b" id="pClear">Clear filters</button></div>
-            <div class="focus-bar" id="pFocus"></div>
             <div class="table-wrap dtw tall" id="pMachines"></div></section>
           <section class="card p-detail"><div class="card-head"><h2 id="pDetailTitle" class="with-icon"></h2></div>
             <div class="detail-grid"><div id="pChart"></div><div id="pDetailBody"></div></div></section>
@@ -516,7 +523,8 @@ const Production = (() => {
         val: r => r.maxProd, cell: r => r.maxProd ? `${rateCell(r.maxProd, r.name)}<br><span class="muted sub">${pct(r.prod / r.maxProd * 100)} in use</span>` : `<span class="muted">–</span>` },
       { key: "np", label: "Producers", minW: 90, filter: { value: r => count(r.producers) ? "Made" : "Not made", noun: "", all: () => [{ value: "Made", label: "Produced" }, { value: "Not made", label: "Not produced" }] }, title: "Number of machines producing it", num: true, val: r => count(r.producers), cell: r => count(r.producers) || `<span class="muted">0</span>` },
       { key: "nc", label: "Consumers", minW: 94, filter: { value: r => count(r.consumers) ? "Used" : "Not used", noun: "", all: () => [{ value: "Used", label: "Consumed" }, { value: "Not used", label: "Not consumed" }] }, title: "Number of machines and generators consuming it", num: true, val: r => count(r.consumers), cell: r => count(r.consumers) || `<span class="muted">0</span>` },
-    ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", onFilter: () => render(), key: r => r.name, isSel: r => r.name === selected, rowAttrs: r => `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}"` });
+    ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", onFilter: () => render(), key: r => r.name, isSel: r => r.name === selected,
+         rowAttrs: r => { const m = selMachine && byId(selMachine), rel = m && relation(m, r.name); return `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}${rel ? " rel-" + rel : ""}"`; } });
 
     machineTable = new DataTable($("pMachines"), [
       { key: "building", label: "Building", minW: 128, val: r => r.building,
@@ -527,7 +535,7 @@ const Production = (() => {
       { key: "status", label: "Status", minW: 96,
         filter: { value: r => r.status, noun: "statuses", get: () => ui.st, set: v => { ui.st = v; saveUi(); },
                   all: () => Object.entries(M_STATUS).map(([k, v]) => ({ value: k, label: `<i class="sw" style="background:${v.color}"></i> ${esc(v.label)}` })) },
-        val: r => Object.keys(M_STATUS).indexOf(r.status), cell: statusCell },
+        val: r => Object.keys(M_STATUS).indexOf(r.status), cell: statusCell, tip: r => whyPop(r) && popHead(r) + whyPop(r) },
       { key: "eff", label: "Productivity", fitContent: true, minW: 104,
         filter: { value: r => r.eff >= 90 ? "90–100%" : r.eff >= 50 ? "50–89%" : r.eff > 0 ? "1–49%" : "0%", noun: "",
                   all: () => ["90–100%", "50–89%", "1–49%", "0%"].map(value => ({ value })) }, num: true, val: r => r.eff, cell: r => `<span class="cell-split">${bar(r.eff / 100, "var(--s1)")}<span>${pct(r.eff)}</span></span>` },
@@ -564,26 +572,19 @@ const Production = (() => {
         else if (g === "view") ui.st = [...statusViews().find(o => o.v === v).st];
         saveUi(); render(); return;
       }
-      if (e.target.closest("#pClear")) { machineTable.clearFilters(); if (selected || selMachine) select(null); return; }
+      if (e.target.closest("#pClear")) { machineTable.clearFilters(); return; }
       if (e.target.closest("#pItemClear")) { itemTable.clearFilters(); return; }
     });
     onPick(root, "tr[data-item], tr[data-mid]", ({ dataset: d }) => d.item ? pick("item", d.item) : pick("machine", d.mid));
-    // hover an item: its machines on the map; hover a machine: its inventories
+    // hover an item: its machines on the map; hover a machine: its marker (whose card says all about it)
     $("pItems").addEventListener("mousemove", e => setPreview(e.target.closest("tr[data-item]")?.dataset.item || ""));
     onLeave($("pItems"), () => setPreview(""));
-    $("pMachines").addEventListener("mousemove", e => {
-      const tr = e.target.closest("tr[data-mid]"), m = tr && machines.find(x => x.id === tr.dataset.mid);
-      map.highlight(m ? m.id : null);
-      if (!m) return hideCargoPop();
-      showPopAt(machinePop(m), e.clientX, e.clientY);
-    });
+    $("pMachines").addEventListener("mousemove", e => map.highlight(e.target.closest("tr[data-mid]")?.dataset.mid || null));
     onLeave($("pMachines"), () => map.highlight(null));
-    $("pMachines").addEventListener("mouseleave", hideCargoPop);
-    $("pMachines").addEventListener("scroll", e => { if (e.currentTarget.matches(":hover")) hideCargoPop(); });   // its own popup, not the map's
   }
 
   return {
-    snapshot, isShort, M_STATUS, WORKING, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: id => machines.find(m => m.id === id),   // the Overview map uses the same machine hover
+    snapshot, isShort, M_STATUS, WORKING, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: byId,   // the Overview map uses the same machine hover
     show() {
       if (!itemTable) init();
       poll(); pollHistory();

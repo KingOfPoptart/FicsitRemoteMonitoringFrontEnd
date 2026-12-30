@@ -104,7 +104,7 @@ function makeNetTab(kind) {
   const fillOf = s => !s.items.length ? "Empty" : s.kind === "crate" ? "Partly full" : (s.kind === "depot" ? depotFull(s) : s.frac >= (s.kind === "fluid" ? 0.98 : 0.999)) ? "Full" : "Partly full";
   const FLOWS = ["Filling", "Draining", "Idle"];
   const flowOf = s => s.fill - s.drain > 0.05 ? "Filling" : s.drain - s.fill > 0.05 ? "Draining" : "Idle";
-  const stIcon = s => icon(STORAGE_TYPES[s.cls]?.[3] || s.type);
+  const stIcon = (s, cls) => icon(STORAGE_TYPES[s.cls]?.[3] || s.type, cls);
   const stPasses = s => !stTable || stTable.passes(s);
   const STORAGE_TYPES_HERE = () => STORAGE_ORDER.filter(t => (storageKind(t) === "fluid") !== BELT);
 
@@ -131,6 +131,12 @@ function makeNetTab(kind) {
   }
   function select(k, x) {
     sel = k && { kind: k, id: x };
+    // the other table lists what goes with it: the storage a network reaches, the networks into a storage (or a pump's)
+    const n = k === "net" && net(x), s = k === "st" && myStorage().find(r => r.id === x), p = k === "pump" && pumpOf(x), item = n && carries(n)[0];
+    if (n) stTable.relate({ test: r => !!net(x)?.st?.includes(r.id), html: `${item ? icon(item, "icon sm") : ""}<b>${esc(item || NOTHING)}</b> ${noun} network` });
+    else if (s) table.relate({ test: r => netsOf(x).some(o => o.id === r.id), html: `${stIcon(s, "icon sm")}<b>${esc(s.type)}</b>${s.items[0] ? ` <span class="muted">${esc(s.items[0].name)}</span>` : ""}` });
+    else if (p) table.relate({ test: r => r.id === pumpOf(x)?.n, html: `${icon(p.fluid || p.name, "icon sm")}<b>${pumpName(p)}</b>` });
+    else if (!k) { table.relate(); stTable.relate(); }
     emphasize(); render();
   }
   function pick(k, x, fromMap = false) {
@@ -213,9 +219,9 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
     if (nets.length) table.render(nets);
     if (Storage.loaded) stTable.render(list);
     $(id("Clear")).disabled = !table.hasFilters();
-    $(id("Count")).textContent = `${table.filtered.length} of ${nets.length}` + (sel?.kind === "st" ? ` · ${selNets().size} into the selected storage` : "");
+    $(id("Count")).textContent = `${table.shown.length} of ${nets.length}` + (sel?.kind === "st" && !table.rel ? ` · ${selNets().size} into the selected storage` : "");
     $(id("StClear")).disabled = !stTable.hasFilters();
-    $(id("StCount")).textContent = `${stTable.filtered.length} of ${list.length}` + (sel?.kind === "net" ? ` · ${onNet.size} on the selected network` : "");
+    $(id("StCount")).textContent = `${stTable.shown.length} of ${list.length}` + (sel?.kind === "net" && !stTable.rel ? ` · ${onNet.size} on the selected network` : "");
     const open = nets.reduce((a, n) => a + n.open, 0), full = list.filter(s => fillOf(s) === "Full").length;
     const hl = !BELT && Logistics.headlift, probs = hl ? hl.runs.filter(r => r.sev !== "ok").length + hl.pumps.filter(p => p.sev !== "ok").length : 0;
     const hlBad = hl && (hl.runs.some(r => r.sev === "bad") || hl.pumps.some(p => p.sev === "bad"));
@@ -259,7 +265,7 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       { key: "touches", label: "Connects", minW: 120, title: "Buildings at the ends of this network, storage included",
         filter: { value: r => Object.keys(r.touches), noun: "buildings", label: v => icon(v, "icon sm") + esc(v) }, val: r => Object.keys(r.touches)[0] || "",
         cell: r => lines(Object.entries(r.touches).map(([k, n]) => `${icon(k, "icon sm")}${n} × ${esc(k)}`)) || `<span class="muted">nothing found</span>`,
-        tip: (r, td) => (Object.keys(r.touches).length > 3 || td.scrollWidth > td.clientWidth + 1) && Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
+        tip: r => Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
       { key: "tiers", label: "Tiers", minW: BELT ? 108 : 100, title: `The ${noun}s on this network by tier. Hover a row for what each tier carries`, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `${tierName(t)} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => lines(tiers(r).map(([t, c], i, a) => tierName(t) + (a.length > 1 ? ` ×${fmtNum(c)}` : ""))), tip: r => Pop.head("Tiers", { sub: "pieces · each carries" }) + tiers(r).map(([t, c]) => Pop.row(tierName(t), `×${fmtNum(c)} · ${fmtNum(RATE[t])}${Pop.unit(UNIT)}`)).join("") },
       { key: "cap", label: "Bottleneck", num: true, minW: 100, filter: { value: r => capText(r), noun: "" }, tip: capTip,

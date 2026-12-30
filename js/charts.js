@@ -364,6 +364,7 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // rows. Rows that aren't shown can't be found with querySelector: use reveal() to scroll to one.
 // key(row): what makes it the same row after a refresh. isSel(row): the selected one, which keeps its place on screen
 // when a refresh moves rows around it. highlight(pred) lights rows up (hovering the map) until the next call.
+// filtered: the rows the column filters leave (what the maps show). shown: those the table lists (see relate).
 class DataTable {
   constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, onFilter, virtual = false, key = r => r.id, isSel = () => false } = {}) {
     Object.assign(this, { el, cols, all: cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
@@ -435,9 +436,9 @@ class DataTable {
   fset(c, v) { if (c.filter.set) c.filter.set(v); else this.f[c.key] = v; }
   // set a column's filter from outside (a tile, a toolbar button…)
   setFilter(key, v) { const c = this.cols.find(x => x.key === key); this.fset(c, v); if (c._input) c._input.value = v || ""; this.filtersChanged(); }
-  filtersChanged() {
+  filtersChanged(hold = false) {
     try { this.storeKey && localStorage.setItem(this.storeKey + ".f", JSON.stringify(this.f)); } catch {}
-    this.render(this.rows, false); this.onFilter && this.onFilter();
+    this.render(this.rows, hold); this.onFilter && this.onFilter();
   }
   // does a row pass every column filter (except `skip`, used to count a dropdown's own options)?
   // The selected row always does: what's selected has its row, whatever the filters
@@ -449,10 +450,31 @@ class DataTable {
     return this.f[c.key + "Mode"] === "all" ? f.every(x => vs.includes(x)) : f.some(x => vs.includes(x));
   }
   get filtered() { return (this.rows || []).filter(r => this.passes(r)); }
-  hasFilters() { return this.cols.some(c => { if (!c.filter) return false; const v = this.fget(c); return Array.isArray(v) ? v.length : v; }); }
+  // The selection filter: what's selected elsewhere on the tab (in its other table, say) lists only the rows that go with it
+  // here. relate({ html, test(row) }) sets it (null: none) and the card's head names it: html (an icon and a name), with
+  // an × that drops it, as Clear filters does (the selected row keeping its place). It's the tab's to set when the selection changes, so it stays while a row
+  // of this table is picked: the rows don't jump away from under a click. The maps don't follow it (see filtered).
+  relate(rel) {
+    if (rel && !this.rows?.some(r => this.isSel(r))) this.el.scrollTop = 0;   // a new list: from its top
+    this.rel = rel || null;
+    const head = this.el.closest(".card")?.querySelector(".card-head"); if (!head) return;
+    if (!this.chip) {
+      this.chip = head.insertBefore(Object.assign(document.createElement("span"), { className: "rel-chip" }), head.querySelector(".b"));
+      this.chip.addEventListener("click", e => { if (e.target.closest(".x")) { this.rel = null; this.filtersChanged(true); } });   // (the selected row stays where it is as the rest come back)
+    }
+    this.chipped();
+  }
+  chipped() {   // (its text may count rows, so it's kept up to date)
+    const html = this.rel ? `<span class="rel-name">${typeof this.rel.html === "function" ? this.rel.html() : this.rel.html}</span><button class="x" aria-label="Remove this filter" data-tip="Show all rows again">×</button>` : "";
+    if (this.chip && this.chip.html !== html) this.chip.innerHTML = this.chip.html = html;
+  }
+  listed(r) { return this.passes(r) && (!this.rel || this.isSel(r) || !!this.rel.test(r)); }
+  get shown() { return (this.rows || []).filter(r => this.listed(r)); }   // the rows in the table: filtered, and the selection filter
+  hasFilters() { return !!this.rel || this.cols.some(c => { if (!c.filter) return false; const v = this.fget(c); return Array.isArray(v) ? v.length : v; }); }
   clearFilters() {
     for (const c of this.cols) if (c.filter) { this.fset(c, c.filter.text ? "" : []); delete this.f[c.key + "Mode"]; if (c._input) c._input.value = ""; }
-    this.filtersChanged();
+    const listed = !!this.rel; this.rel = null;
+    this.filtersChanged(listed);
   }
   saveWidths() { try { this.storeKey && localStorage.setItem(this.storeKey + ".w", JSON.stringify(this.widths)); } catch {} }
   // natural (unwrapped) header+content widths, measured once there are rows and the table is visible
@@ -513,7 +535,8 @@ class DataTable {
     const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
-    const sorted = rows.filter(r => this.passes(r)).sort((a, b) => {
+    this.chipped();
+    const sorted = rows.filter(r => this.listed(r)).sort((a, b) => {
       const va = col.val(a), vb = col.val(b);
       const r = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true });
       return r * this.sort.dir || String(a.id ?? "").localeCompare(String(b.id ?? ""), undefined, { numeric: true });
@@ -524,7 +547,7 @@ class DataTable {
       this.renderWindow(true, i >= 0 ? { i, y: heldAt } : hold ? this.topRow() : null);
     } else {
       this.vRange = null;
-      setRows(this.body, sorted.length ? sorted.map(r => this.keyed(r)) : [{ key: "\0none", html: `<tr><td colspan="${this.cols.length}" class="muted">${this.empty}</td></tr>` }]);
+      setRows(this.body, sorted.length ? sorted.map(r => this.keyed(r)) : [{ key: "\0none", html: `<tr><td colspan="${this.cols.length}" class="muted">${this.rel && rows.some(r => this.passes(r)) ? "Nothing here goes with what's selected." : this.empty}</td></tr>` }]);
     }
     this.highlight(this.lit);
     if (!this.measured && rows.length && this.el.clientWidth) this.measure();

@@ -130,16 +130,17 @@ const SinkTab = (() => {
         (s.NumCoupon ? `<span class="stat" style="color:var(--ok)"><b>${fmtNum(s.NumCoupon)}</b>to print</span>` : "");
     }
     if (!data) return;
-    const selRow = sel && rows.find(r => r.id === sel);
-    const items = selRow ? selRow.items : Sink.byItem(rows);
+    const selRow = itemTable.rel && rows.find(r => r.id === itemTable.rel.sink);   // a sink was picked: what's fed to it (not a filter of the rows: its own share of each item)
+    if (itemTable.rel && !selRow) itemTable.relate();   // (that sink is gone)
+    const all = Sink.byItem(rows), items = selRow ? selRow.items : all;
     const tot = items.reduce((a, i) => a + i.ptsMin, 0);
     items.forEach(i => i.share = tot ? i.ptsMin / tot : 0);
     itemTable.render(items);
     $("skItemHint").innerHTML = !data.traced ? `<span class="warn-text">this FRM build doesn't say what belts connect to</span>`
-      : selRow ? `fed to <b>${esc(selRow.name)}</b> · <a href="#" data-act="all">show every sink</a>` : `${items.length} items into ${rows.length} sinks`;
+      : selRow ? `${items.length} of ${all.length} items` : `${items.length} items into ${rows.length} sinks`;
     $("skItemClear").disabled = !itemTable.hasFilters();
     sinkTable.render(rows);
-    $("skSinkCount").textContent = `${sinkTable.filtered.length} of ${rows.length}`;
+    $("skSinkCount").textContent = `${sinkTable.shown.length} of ${rows.length}`;
     $("skSinkClear").disabled = !sinkTable.hasFilters();
     const avg = Sink.avg(s);
     $("skNote").innerHTML = tot && avg != null ? `The machines feeding the sinks produce up to <b>${Sink.k(tot)}</b> points/min${selRow ? " for this sink" : ""}; ${selRow ? "all sinks together" : "the sinks"} actually take in <b>${Sink.k(avg)}</b>/min (10-minute average). ` +
@@ -176,6 +177,11 @@ const SinkTab = (() => {
   // one thing is selected at a time: a sink, an item, or nothing
   function select(id, item = null) {
     sel = id; selItem = item;
+    // the other table lists what goes with it: what's fed to a sink, the sinks an item goes to
+    const r = id && rows.find(x => x.id === id);
+    if (r) itemTable.relate({ sink: id, test: () => true, html: `${icon("AWESOME Sink", "icon sm")}<b>${esc(r.name)}</b>` });
+    else if (item) sinkTable.relate({ test: x => x.items.some(i => i.item === item), html: `${icon(item, "icon sm")}<b>${esc(item)}</b>` });
+    else { itemTable.relate(); sinkTable.relate(); }
     render(); emphasize();
   }
   function pick(id, fromMap = false) {

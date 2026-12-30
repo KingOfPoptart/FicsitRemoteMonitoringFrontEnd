@@ -223,6 +223,9 @@ const Power = (() => {
   function setPreview(s) { if (!same(s, preview)) { preview = s; emphasize(); } }
   function select(s) {
     sel = s; preview = null;
+    // a Generation bar or a Grid layout chip of generators: the table lists them (a generator or a switch is a row of it already)
+    const name = s?.name || s?.type, test = name && (r => r.kind === "gen" && r.type === name && (s.kind === "bar" ? s.gen : r.pi?.CircuitID === s.circuit));
+    if (!s || name) unitTable.relate(name && unitTable.rows?.some(test) && { test, html: `${icon(name, "icon sm")}<b>${esc(name)}</b>` });
     render();
   }
   function pick(s, fromMap = false) {
@@ -630,7 +633,7 @@ const Power = (() => {
     unitCount();
   }
   function unitCount() {
-    const shown = unitTable.filtered, nGen = shown.filter(r => r.kind === "gen").length, nSw = shown.length - nGen;
+    const shown = unitTable.shown, nGen = shown.filter(r => r.kind === "gen").length, nSw = shown.length - nGen;
     $("wUnitCount").textContent = `${nGen} generator${nGen === 1 ? "" : "s"} · ${nSw} switch${nSw === 1 ? "" : "es"}`;
     $("wUnitClear").disabled = !unitTable.hasFilters();
   }
@@ -728,7 +731,8 @@ const Power = (() => {
         val: r => r.kind === "gen" ? (r.fuel ? r.fuel.Amount : -1) : r.ctrl.users.length,
         cell: r => r.kind === "gen"
           ? (r.fuel ? `<span class="with-icon">${icon(r.fuel.Name, "icon sm")}<span>${fmtRate(r.fuel.Amount)} ${esc(r.fuel.Name)}${r.burn ? ` · burning ${fmtRate(r.burn)}/min` : ""}${r.sup ? `<br><span class="muted sub">water ${pct(r.water)} · ${fmtRate(r.sup.CurrentConsumed)} m³/min</span>` : ""}</span></span>` : `<span class="muted">–</span>`)
-          : `<span class="sw-feed">fed from: ${sideText(r.feed).replace(/<br>/g, ", ")}</span><br><span class="sw-ctrl">controls: ${sideText(r.ctrl).replace(/<br>/g, ", ")}</span>` },
+          : `<span class="sw-feed">fed from: ${sideText(r.feed).replace(/<br>/g, ", ")}</span><br><span class="sw-ctrl">controls: ${sideText(r.ctrl).replace(/<br>/g, ", ")}</span>`,
+        tip: r => r.kind === "sw" && switchPop(r) },
       { key: "prio", label: "Clock · priority", minW: 92,
         filter: { value: r => r.kind === "gen" ? `Clock ${Math.round(r.clock)}%` : r.priority < 0 ? "Not a priority switch" : `Priority ${prioLabel(r.priority)}`, noun: "values" }, title: "Generators: clock speed and power shards. Priority switches: group (Undefined turns off first, then 8 … 1)",
         val: r => r.kind === "gen" ? r.clock : 1000 + shedRank(r.priority),
@@ -772,11 +776,9 @@ const Power = (() => {
     });
     // hover a row: a generator is ringed on the map; a switch shows its two sides
     $("wUnits").addEventListener("mousemove", e => {
-      const { gid, sw } = e.target.closest("tr[data-gid], tr[data-sw]")?.dataset || {}, r = sw && swRow(sw);
+      const { gid, sw } = e.target.closest("tr[data-gid], tr[data-sw]")?.dataset || {};
       map.highlight(gid || null); setPreview(sw ? { kind: "sw", id: sw } : null);
-      if (r) showPopAt(switchPop(r), e.clientX, e.clientY); else hideCargoPop();
     });
-    $("wUnits").addEventListener("mouseleave", hideCargoPop);
     onLeave($("wUnits"), () => { map.highlight(null); setPreview(null); });
     onPick($("wUnits"), "tr[data-gid], tr[data-sw]", ({ dataset: d }) => pick(d.sw ? { kind: "sw", id: d.sw } : { kind: "gen", id: d.gid }));
     PowerNet.listeners.add(() => { if (loaded && groups.length) { renderLayout(grid()); renderUnits(grid()); emphasize(); refreshGridTip(); } });

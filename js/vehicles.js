@@ -323,7 +323,9 @@ const Vehicles = (() => {
       here.filter(v => v.error !== "Cannot Unload" || stationOff(s)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + " " + pill(v))).join("") +
       (own ? Pop.row("Home drone", pill(own) + Pop.unit(where(own))) : "");
   }
-  // what a truck station is doing, Transferring or Idle: FRM's LoadMode says that for now, IsTransferring once it's there (see stationRows)
+  // What a truck station is doing, Transferring or Idle: FRM's LoadMode says that for now, IsTransferring once it's there (see
+  // stationRows). Never LoadMode as it comes: https://github.com/porisius/FicsitRemoteMonitoring/issues/344 asks for it to become
+  // the station's Load or Unload setting, and shown as the status an idle station set to Load would then read "Loading" forever
   const truckBusy = s => (s.IsTransferring ?? s.LoadMode === "Transferring") ? "Transferring" : "Idle";
   // What a station is doing and how that's coloured: { status, st, port }. One answer for the Stations table's pill, the cards
   // and its square on the maps (red while st is "error"), worked out once per station as polled: the maps ask on every frame
@@ -468,13 +470,14 @@ const Vehicles = (() => {
   function renderTable() {
     stStates = new WeakMap();   // (a drone port's depends on the drones too)
     // (not until every kind of station has arrived: the table sizes its columns from the first rows it's given)
-    const rows = Object.values(stationStatus).includes("loading") ? [] : stationRows(), count = (t, all) => t.filtered.length < all.length ? `${t.filtered.length} of ${all.length}` : `${all.length}`;
-    if (selSt && !rows.some(r => r.id === selSt)) selSt = null;   // gone
+    const rows = Object.values(stationStatus).includes("loading") ? [] : stationRows(), count = (t, all) => t.shown.length < all.length ? `${t.shown.length} of ${all.length}` : `${all.length}`;
+    if (selSt && !rows.some(r => r.id === selSt)) { selSt = null; table.relate(); }   // gone, and its list of vehicles with it
     link(); sampleFlow(rows);
     table.render(vehicles); stTable.render(rows);
     shownSt = new Set(stTable.filtered.map(r => r.id));
-    $("vCount").textContent = count(table, vehicles) + (selSt ? ` · ${visible().filter(relV).length} stop there` : "");   // (at the selected station)
-    $("sCount").textContent = count(stTable, rows) + (selId ? ` · ${stTable.filtered.filter(relS).length} on its route` : "");
+    // (how many of them are the selection's, once its filter is taken off: while it's on, they're all the table lists)
+    $("vCount").textContent = count(table, vehicles) + (selSt && !table.rel ? ` · ${table.shown.filter(relV).length} stop there` : "");
+    $("sCount").textContent = count(stTable, rows) + (selId && !stTable.rel ? ` · ${stTable.shown.filter(relS).length} on its route` : "");
     $("vClear").disabled = !table.hasFilters(); $("sClear").disabled = !stTable.hasFilters();
   }
   function initTable() {
@@ -498,6 +501,11 @@ const Vehicles = (() => {
   function select(id, st = null) {
     if (vmap.following?.id === selId) vmap.stopFollow();   // the map was following the one that's no longer selected
     selId = id; selSt = st;
+    // the other table lists what goes with it: a vehicle's stations, the vehicles that stop at a station
+    const v = id && vehicles.find(x => x.id === id), r = st && stTable.rows?.find(x => x.id === st);
+    if (v) stTable.relate({ test: x => stopsAt({ id }, x.id), html: `${typeImg(v.type, v.golden)}<b>${esc(vehicleName(v))}</b>` });
+    else if (r) table.relate({ test: x => stopsAt(x, st), html: `${icon(ST_TYPES[r.type], "icon sm")}<b>${esc(r.s.Name)}</b>` });
+    else { table.relate(); stTable.relate(); }
     renderTable(); vmap.draw();
   }
   // a row or marker was clicked. A double click puts it in the middle of the map (a vehicle is followed), a triple click zooms in on it too
@@ -545,7 +553,7 @@ const Vehicles = (() => {
       const ids = new Set(next.map(v => v.id));
       for (const id of [...motion.keys()]) if (!ids.has(id)) { motion.delete(id); history.delete(id); }
       if (hoverId && !ids.has(hoverId)) hoverId = null;
-      if (selId && !ids.has(selId)) selId = null;   // gone (the map stops following it by itself)
+      if (selId && !ids.has(selId)) { selId = null; stTable?.relate(); }   // gone (the map stops following it by itself), and its list of stations with it
       vehicles = next;
       for (const v of vehicles) if (v.status === "docking") {   // docking: the station it's at is one of its route's (see stationsOf)
         const at = nearestStation(v);

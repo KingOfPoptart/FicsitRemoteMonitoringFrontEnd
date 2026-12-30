@@ -101,6 +101,7 @@
   .f-input::placeholder { color: #6b7380; }
   .f-input:focus, .f-multi:focus { outline: none; border-color: var(--accent); }
   .f-active { border-color: var(--accent); color: var(--accent); }
+  .f-input:not(:placeholder-shown) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }   /* something is typed in it: it's filtering */
   .f-multi { text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .f-multi::after { content: "▾"; color: var(--muted); }
 
@@ -262,17 +263,24 @@
   table.dt .f-multi .sw, table.dt td .sw, .popover .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   table.dt.fixed td { overflow: hidden; text-overflow: ellipsis; }
   /* Safari gives any text cut with "…" a tooltip of its own, on top of the card that says it in full. Not when a block comes after the text */
-  table.dt.fixed td::after, tr.sort-row th::after, .with-icon.cut > span::after, .kvrow > span::after, .step span::after, #tab-vehicles .card-head .hint::after,
+  table.dt.fixed td::after, tr.sort-row th::after, .with-icon.cut > span::after, .rel-name::after, .kvrow > span::after, .step span::after, #tab-vehicles .card-head .hint::after,
   .g-world #pgNodeFilter:not(:has(.b))::after, .g-world #pgNodeFilter b::after { content: ""; display: block; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
   /* rows related to the clicked item: blue edge = makes it, orange = uses it */
   table.dt tr.rel td:first-child, table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }   /* rel: linked to the selected row */
   table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--s2); }
-  .focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 8px; }
-  .focus-bar:empty { display: none; }
-  .focus-bar .key { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid; display: inline-block; }
-  .focus-bar .key.make { border-color: var(--s1); } .focus-bar .key.use { border-color: var(--s2); margin-left: 6px; }
-  .focus-bar .b { margin-left: auto; }
+  /* a table's selection filter, in its card's head: the icon and name of what its rows go with, and an × to drop it (see
+     DataTable.relate). It has the room that's left on the line, cut with "…": the head never grows a line for it */
+  .card-head .rel-chip { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .card-head .rel-chip:empty { display: none; }
+  .rel-chip .rel-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rel-chip .icon { vertical-align: -3px; margin-right: 5px; }
+  .rel-chip .x { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--panel-2); color: var(--muted);
+                 font: inherit; font-size: 13px; line-height: 1; cursor: pointer; position: relative; }
+  .rel-chip .x::after { content: ""; position: absolute; inset: -9px; }   /* a finger's width to tap */
+  .rel-chip .x:hover { color: var(--accent); border-color: var(--accent); }
+  .rel-chip .key { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid; display: inline-block; vertical-align: -1px; margin-right: 4px; }
+  .rel-chip .key { margin-left: 6px; } .rel-chip .key.make { border-color: var(--s1); } .rel-chip .key.use { border-color: var(--s2); }
   .f-multi.pick { width: auto; min-width: 150px; max-width: 220px; }
   .popover label .icon.sm { margin: -2px 0; }
   table.dt .io { white-space: nowrap; line-height: 1.5; }
@@ -310,7 +318,7 @@
              padding: 5px 6px 5px 10px; border-radius: 6px; font-size: 12px; background: rgba(13,16,19,.88); border: 1px solid var(--accent); }
   .mv-note[hidden] { display: none; }
   .mv-note .b { margin-left: auto; height: 24px; padding: 0 10px; font-size: 12px; }
-  .f-multi.mv-layers { width: auto; min-width: 130px; height: 28px; }
+  .f-multi.mv-layers { width: auto; min-width: 130px; height: auto; padding: 5px 6px; }   /* as tall as the buttons around it */
   .mv-menu { z-index: 40; min-width: 220px; }
   .mv-menu .mv-sw { width: 16px; display: inline-flex; justify-content: center; }
   .mv-menu .mv-sw i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
@@ -415,11 +423,12 @@
 
   /* expand-to-full-screen button and state */
   .has-xp { position: relative; }
-  .xp-btn { position: absolute; top: 8px; right: 8px; z-index: 4; width: 26px; height: 26px; display: grid; place-items: center;
-            background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; padding: 0; opacity: .75; }
-  .xp-btn:hover { color: var(--accent); border-color: var(--accent); opacity: 1; }
-  .card.has-xp > .card-head { padding-right: 34px; }
-  .card.has-xp > .mapview .mv-head { padding-right: 34px; }
+  /* a button.b, so it's the size of the Clear filters or the map's buttons it sits beside, and level with them (the empty ::before gives it their line of text) */
+  button.xp-btn { position: absolute; top: 10px; right: 8px; z-index: 4; width: 29px; padding: 5px 0; display: flex; align-items: center; justify-content: center; color: var(--muted); opacity: .75; }
+  button.xp-btn::before { content: "\200b"; }
+  button.xp-btn:hover { color: var(--accent); opacity: 1; }
+  .card.has-xp > .card-head { padding-right: 37px; }
+  .card.has-xp > .mapview .mv-head { padding-right: 37px; }
   body.xp-open { overflow: hidden; }
   body.xp-open::before { content: ""; position: fixed; inset: 0; background: rgba(8, 10, 13, .72); z-index: 14; }
   .xp-on { position: fixed !important; inset: 14px; z-index: 15; margin: 0 !important; display: flex !important; flex-direction: column;
@@ -763,19 +772,19 @@ function showPopAt(html, x, y) {
 //  - a table column: what its header means (title), or more about a cell (tip(row, td) -> html)
 //  - anything with data-tip="…" or title="…": its lines, a tile's under its label
 //  - any text shortened with "…" (table cells and headers, bar labels, tiles, phase names): in full
-// The Production machine rows and the maps have their own richer hover popups, so they're skipped.
-const CLIPPABLE = ".clamp, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
+// The maps have their own richer hover popups, so they're skipped.
+const CLIPPABLE = ".clamp, .rel-name, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
 let popAt = null;   // where the mouse last moved
 function hoverPop(e, show = true) {
   for (let t = e.target; (t = t.closest("[title]"));) {   // a title becomes a data-tip, so the browser's own tooltip never joins a card (the richer ones neither)
     if (!t.textContent.trim()) t.ariaLabel ||= t.title;   // (a button that's only an icon keeps its name)
     t.dataset.tip = t.title; t.removeAttribute("title");
   }
-  if (!show || e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
+  if (!show || e.target.closest("canvas, .popover, .cargo-pop")) return;
   const el = e.target.closest(CLIPPABLE), own = e.target.closest("[data-tip]"), tip = own?.dataset.tip, label = tip && own.querySelector(".t-label");
   const cell = !e.target.closest(".rz") && e.target.closest("table.dt td, tr.sort-row th"), col = cell && cell.closest("table").dt?.cols[cell.cellIndex];
   const html = !e.buttons && (   // (not while something is dragged)
-    col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row, cell)) ||
+    col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row)) ||
     tip && (label ? Pop.head(label.textContent.trim()) : "") + tip.split("\n").map(l => Pop.note(esc(l), l[0] !== "⚠" ? "" : own.classList.contains("bad") ? "bad-text" : "warn-text")).join("") ||
     el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) && el.textContent.trim() && Pop.note(esc(el.textContent.replace(/\s+/g, " ").trim()), ""));
   if (html) { cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY); }
@@ -798,7 +807,7 @@ function addExpanders() {
     if (el.querySelector(":scope > .xp-btn")) continue;
     el.classList.add("has-xp");
     const b = document.createElement("button");
-    b.className = "xp-btn"; b.type = "button"; b.title = "Expand to full screen"; b.innerHTML = XP_ICON.open;
+    b.className = "b xp-btn"; b.type = "button"; b.title = "Expand to full screen"; b.innerHTML = XP_ICON.open;
     el.prepend(b);
   }
 }
