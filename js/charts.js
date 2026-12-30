@@ -27,7 +27,7 @@ function settleWidths(ws, avail, dragIndex = -1) {
 // Segmented control (one choice per group, like radio buttons). opts = [{ v, label, n?, dot?, title? }];
 // each button carries data-g=group and data-v=value for the tab's click handler.
 const segControl = (group, opts, isOn) => `<div class="seg" role="radiogroup">${opts.map(o =>
-  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` title="${esc(o.title)}"` : ""}>` +
+  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` data-tip="${esc(o.title)}"` : ""}>` +
   `${o.dot ? `<i class="sw" style="background:${o.dot}"></i>` : ""}${o.label}${o.n != null ? ` <span class="n">${typeof o.n === "number" ? fmtNum(o.n) : o.n}</span>` : ""}</button>`).join("")}</div>`;
 
 // Bring a table row into view inside its scrolling box, centred. (scrollIntoView "nearest" can leave the row
@@ -126,7 +126,7 @@ function setSeg(el, html) {
     const o = old[i];
     if (o.className !== b.className) o.className = b.className;
     o.setAttribute("aria-checked", b.getAttribute("aria-checked"));
-    if (o.title !== b.title) o.title = b.title;
+    if (o.dataset.tip !== b.dataset.tip) o.dataset.tip = b.dataset.tip || "";
     if (o.innerHTML !== b.innerHTML) o.innerHTML = b.innerHTML;
   });
 }
@@ -346,7 +346,8 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 
 // sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
-//           filter? }] — a filter row under the headers:
+//           tip?(row) -> html, filter? }] — title and tip show in the hover popup, over the header and over a cell.
+// A filter row under the headers:
 //   filter: { text: row => string, placeholder? }                         search box (all words must match)
 //   filter: { value: row => string | string[], all?: () => [{ value, label?, group? }], label?: value => html, noun? }
 //           multi-select dropdown; `all` lists every possible value (ones no row has are greyed out), otherwise the
@@ -373,7 +374,7 @@ class DataTable {
     this.widths = load(storeKey && storeKey + ".w") || {};
     this.auto = {}; this.measured = false; this.justResized = false;
     el.innerHTML = `<table class="dt"><colgroup></colgroup><thead><tr class="sort-row"></tr></thead><tbody></tbody></table>`;
-    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup");
+    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup"); this.table.dt = this;
     this.head = el.querySelector("thead tr"); this.body = el.querySelector("tbody");
     this.f = load(storeKey && storeKey + ".f") || {};   // column filters: key -> text or [values]
     if (cols.some(c => c.filter)) this.buildFilters();
@@ -502,7 +503,7 @@ class DataTable {
     this.late = 0;
     const was = hold && [...this.body.children].find(tr => tr.row && this.isSel(tr.row) && this.inView(tr));
     const heldAt = was && was.offsetTop - this.el.scrollTop, heldKey = was && this.key(was.row);
-    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
+    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
     const sorted = rows.filter(r => this.passes(r)).sort((a, b) => {

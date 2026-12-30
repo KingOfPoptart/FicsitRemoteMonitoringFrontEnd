@@ -1248,7 +1248,7 @@ class MapView {
   renderWays() {
     const players = this.isOn("players");
     this.waysBtn.classList.toggle("on", MapView.waysOn && players); this.waysBtn.disabled = !players;
-    this.waysBtn.title = players ? "Hover anything on the map: every logged-in player shows how far and which way it is from them (all maps)" : "Switch on Players in the Layers menu to use this";
+    this.waysBtn.dataset.tip = players ? "Hover anything on the map: every logged-in player shows how far and which way it is from them (all maps)" : "Switch on Players in the Layers menu to use this";
   }
   // where the thing under the cursor is: { x, y, z? } in cm. A marker is looked up again, so it stays right while it moves.
   goalNow() {
@@ -1396,7 +1396,7 @@ class MapView {
       (fol ? " · drag the map or press Esc to stop" : " · double-click: keep the map on them") + " · right-click: the other way";
     // only when it changes: rebuilding the button under the mouse made clicks miss
     if (this.plHtml !== html) { b.innerHTML = html; this.plHtml = html; }
-    b.title = title; b.disabled = !list.length; b.classList.toggle("on", fol);
+    b.dataset.tip = title; b.disabled = !list.length; b.classList.toggle("on", fol);
   }
   // the player or vehicle arrow under (mx, my) (Vehicles draws its own vehicles): where it's drawn now, and a bit forgiving (up to 16 px)
   // for small moving arrows
@@ -1458,7 +1458,7 @@ class MapView {
   highlight(id, net = null) { if (id !== this.hoverId || net !== (this.hoverNet ?? null)) { this.hoverId = id; this.hoverNet = net; this.draw(); } }
   // rebuild the open hover popup in place (e.g. Power tab's 2s getPower refresh) without moving the mouse
   refreshHoverTip() {
-    if (!this.tipAt || this.hoverId == null || cargoPop.style.display !== "block" || cargoPop.dataset.powerTile || cargoPop.dataset.clip) return;
+    if (!this.tipAt || this.hoverId == null || cargoPop.style.display !== "block" || cargoPop.dataset.clip) return;
     const p = this.find(this.hoverId); if (!p) return;
     const tip = p.tip ? p.tip() : this.opts.tooltip ? this.opts.tooltip(p) : p.label && `<div class="row"><span>${esc(p.label)}</span></div>`;
     if (tip) { showPopAt(tip, this.tipAt.x, this.tipAt.y); if (this.goalNow()) this.popClear(this.tipAt.x, this.tipAt.y); }
