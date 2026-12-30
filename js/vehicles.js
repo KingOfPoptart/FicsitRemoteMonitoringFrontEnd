@@ -648,16 +648,21 @@ const Vehicles = (() => {
     return "";
   }
   async function pollStatic() {
-    const [ts, rs, ds, ps, rl] = await Promise.allSettled([getJSON("getTruckStation"), getJSON("getTrainStation"), getJSON("getDroneStation"), getJSON("getVehiclePaths"), getJSON("getTrainRails")]);
+    const [ts, rs, ds] = await Promise.allSettled([getJSON("getTruckStation"), getJSON("getTrainStation"), getJSON("getDroneStation")]);
     for (const [kind, result] of [["truck", ts], ["train", rs], ["drone", ds]])
       stationStatus[kind] = result.status === "fulfilled" ? "ready" : "unavailable";
     if (ts.status === "fulfilled") truckStations = fixNames(ts.value);
     if (rs.status === "fulfilled") trainStations = fixNames(rs.value);
     if (ds.status === "fulfilled") dronePorts = fixNames(ds.value);
+    if (vmap) renderLayerButtons();
+    for (const listener of stationListeners) listener();
+  }
+  // the roads and tracks (the big ones): fetched again only where they are drawn, not for a map that has just its stations on
+  async function pollLines() {
+    const [ps, rl] = await Promise.allSettled([getJSON("getVehiclePaths"), getJSON("getTrainRails")]);
     if (ps.status === "fulfilled") paths = ps.value.map(p => ({ cart: /FactoryCart/i.test(p.ClassName), pts: p.PathPoints || [] }));
     if (rl.status === "fulfilled") { rails = rl.value.map(r => ({ pts: r.SplineData?.length ? r.SplineData : [r.location0, r.location1].filter(Boolean) })); railNet = buildRailNet(rl.value); }
     if (vmap) renderLayerButtons();
-    for (const listener of stationListeners) listener();
   }
 
   // drones fly straight between paired ports: one line per pair
@@ -1001,8 +1006,10 @@ const Vehicles = (() => {
   // Transport data is also used by the Overview, Power, and other maps before this tab is opened.
   const showsNetwork = () => activeTab === "vehicles" || activeTab === "overview" ||
     MapView.all.some(mv => mv.tab === activeTab && NET_KEYS().some(k => mv.isOn(k)));
-  pollStatic();
+  pollStatic(); pollLines();
   every(pollStatic, 60000, () => activeTab === "power" || showsNetwork());
+  every(pollLines, 60000, () => activeTab === "vehicles" || activeTab === "overview" ||
+    MapView.all.some(mv => mv.tab === activeTab && ["vehPaths", "cartPaths", "rails"].some(k => mv.isOn(k))));
   every(async () => {
     const [ts, rs] = await Promise.allSettled([getJSON("getTruckStation"), getJSON("getTrainStation")]);
     for (const [kind, result] of [["truck", ts], ["train", rs]])

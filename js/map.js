@@ -160,15 +160,19 @@ function playerTip(p) {
 // of /logistics (the server works out the networks). opts.highlight() -> network id(s) draws those networks on top.
 const BELT_COLOR = { 1: "#4d6a85", 2: "#5d89b3", 3: "#6fa6dc", 4: "#8fc0f1", 5: "#b6d6f7", 6: "#dfecfb" };   // faster = brighter
 const PIPE_COLOR = { 1: "#2dd4bf", 2: "#99f6e4" };   // teal, drawn as hollow tubes; belts are solid blue lines
-const logisticsLayers = keep => [
+const BN_SWATCH = "background:repeating-linear-gradient(90deg,#f2c14e 0 5px,transparent 5px 8px)";   // the bottlenecks' yellow dashes
+// (always: a layer that's on to start with on every map. The bottlenecks' dashes go on the tiers that show, on(key), so they come with the belts and pipes wherever those are switched on)
+const logisticsLayers = (keep, on) => [
   ...[1, 2, 3, 4, 5, 6].map(t => ({ key: "belt" + t, group: "Belts", label: `Mk.${t} belts`, swatch: `background:${BELT_COLOR[t]}`,
     count: () => Logistics.belts.filter(b => b.t === t && keep(b)).length })),
   { key: "lifts", group: "Belts", label: "Conveyor lifts", swatch: `background:${BELT_COLOR[4]};height:10px;width:10px;border-radius:2px;outline:1px solid #0d1013`,
     count: () => Logistics.lifts.filter(keep).length },
+  { key: "beltbn", group: "Belts", label: "Bottlenecks", swatch: BN_SWATCH, always: true, count: () => Logistics.belts.filter(b => b.bn && keep(b) && on("belt" + b.t)).length + Logistics.lifts.filter(b => b.bn && keep(b) && on("lifts")).length },
   ...[1, 2].map(t => ({ key: "pipe" + t, group: "Pipes", label: `Mk.${t} pipes`,
     swatch: `background:linear-gradient(${PIPE_COLOR[t]} 0 30%, #0d1013 30% 70%, ${PIPE_COLOR[t]} 70%);height:6px`,
     count: () => Logistics.pipes.filter(b => b.t === t && keep(b)).length })),
   { key: "pumps", group: "Pipes", label: "Pumps & valves", color: PIPE_COLOR[1], shape: "pump", size: 4.5 },
+  { key: "pipebn", group: "Pipes", label: "Bottlenecks", swatch: BN_SWATCH, always: true, count: () => Logistics.pipes.filter(b => b.bn && keep(b) && on("pipe" + b.t)).length },
   { key: "headlift", group: "Pipes", label: "Head lift problems", color: "var(--bad)", shape: "alert", size: 6, top: true,
     title: "Pipes higher than their pump, extractor or machine can push the fluid (they stay empty or flow slowly) and pumps working past their head lift" },
 ];
@@ -212,7 +216,7 @@ function pumpTip(p) {
     (!p.valve ? Pop.sec("Power") + Pop.row("Using", Pop.mw(p.mw)) : "") +
     Pop.where({ x: p.x, y: p.y, z: p.z * 100 });
 }
-const LOGI_KEYS = new Set(["belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "lifts", "pipe1", "pipe2", "pumps", "headlift"]);
+const LOGI_KEYS = new Set(["belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "lifts", "pipe1", "pipe2", "pumps", "headlift", "beltbn", "pipebn"]);
 const Logistics = {
   belts: [], lifts: [], pipes: [], networks: [], counts: {}, headlift: null, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
   owns: k => LOGI_KEYS.has(k),
@@ -265,22 +269,38 @@ function drawLogistics(mv, keep, hi, hover) {
   };
   for (const id of hi) outline(id, "#fa9549");                  // picked
   for (const id of hover) if (id != null && !hi.includes(id)) outline(id, "#ffffff");   // under the mouse, or lit
-  if (mv.isOn("headlift")) for (const sev of ["warn", "bad"]) {   // pipe pieces above their head lift
-    const segs = Logistics.pipes.filter(b => b.hl === sev && keep(b) && mv.isOn("pipe" + b.t));
-    if (!segs.length) continue;
-    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = w * 2.2 + 4; ctx.beginPath(); path(segs); ctx.stroke();
-    ctx.strokeStyle = sev === "bad" ? "#ef5f5f" : "#f2c14e"; ctx.lineWidth = w * 2.2 + 1.5; ctx.setLineDash([6, 4]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);
+  // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift;
+  // each has its own layer, and shows on the tiers that are switched on (set(): also while the legend lights up just that layer)
+  const set = k => mv.layers.find(l => l.key === k)?.on;
+  for (const [kind, is, color, width, key] of [["belt", b => b.bn, "#f2c14e", w, "beltbn"], ["pipe", b => b.bn, "#f2c14e", w * 2.2, "pipebn"],
+       ...["warn", "bad"].map(sev => ["pipe", b => b.hl === sev, sev === "bad" ? "#ef5f5f" : "#f2c14e", w * 2.2, "headlift"])]) {
+    if (!mv.isOn(key)) continue;
+    const all = Logistics[kind + "s"].filter(b => is(b) && keep(b) && set(kind + b.t));
+    // like every other piece: faint while another network is picked, and edged in the picked or hovered network's colour
+    for (const [segs, edge] of [[all.filter(b => !hi.includes(b.n) && !hover.includes(b.n)), ""], [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), "#ffffff"], [all.filter(b => hi.includes(b.n)), "#fa9549"]]) {
+      if (!segs.length) continue;
+      ctx.globalAlpha = edge || !hi.length ? 1 : 0.35;
+      if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 7; ctx.beginPath(); path(segs); ctx.stroke(); }
+      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 4; ctx.beginPath(); path(segs); ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, width + 5.5]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);   // 4 px between the dashes' round ends
+    }
   }
   // conveyor lifts: belt pieces that go straight up, so a marker on top of the belts (belt colour by tier, ↕)
-  if (mv.isOn("lifts")) {
+  const bnOn = mv.isOn("beltbn");
+  if (set("lifts") && (mv.isOn("lifts") || bnOn)) {
     const r = Math.max(3.5, Math.min(7.5, w * 2.6));
     for (const l of Logistics.lifts) {
-      if (!keep(l)) continue;
+      const bn = l.bn && bnOn;
+      if (!keep(l) || !(bn || mv.isOn("lifts"))) continue;
       const q = mv.toScreen(l.ip || (l.ip = worldToImg(l.x, l.y)));
       if (q.x < -10 || q.y < -10 || q.x > mv.canvas.clientWidth + 10 || q.y > mv.canvas.clientHeight + 10) continue;
       const on = hi.includes(l.n) || hover.includes(l.n);
       ctx.globalAlpha = hi.length && !on ? 0.4 : 1;
-      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "#0d1013"; ctx.lineWidth = on ? 2.5 : 1.5;
+      const edge = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "";
+      if (edge && bn) {   // a bottleneck stays yellow inside its network's edge, like the dashed belts
+        ctx.strokeStyle = edge; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(q.x - r - 2.5, q.y - r - 2.5, r * 2 + 5, r * 2 + 5, r * 0.35 + 2.5); ctx.stroke();
+      }
+      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = bn ? "#f2c14e" : edge || "#0d1013"; ctx.lineWidth = on || bn ? 2.5 : 1.5;
       ctx.beginPath(); ctx.roundRect(q.x - r, q.y - r, r * 2, r * 2, r * 0.35); ctx.fill(); ctx.stroke();
       if (r >= 4.5) {   // ↕ arrow
         const a = r * 0.62, h = r * 0.32;
@@ -298,7 +318,7 @@ function drawLogistics(mv, keep, hi, hover) {
 const BELT_IPM = { 1: 60, 2: 120, 3: 270, 4: 480, 5: 780, 6: 1200 }, PIPE_M3 = { 1: 300, 2: 600 };
 function netTooltip(n, seg) {
   if (!n) return "";
-  const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t;
+  const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t, unit = belt ? "items/min" : "m³/min";
   const what = n.p && n.w ? "production + power" : n.p ? "production" : n.w ? "power" : "other";
   const kinds = Object.entries(n.touches);
   const run = !belt && seg?.hl && seg.r && hlRunOf(seg.r);
@@ -306,19 +326,54 @@ function netTooltip(n, seg) {
                   color: belt ? BELT_COLOR[t] || BELT_COLOR[1] : PIPE_COLOR[t] || PIPE_COLOR[1] }) +
     (run && run.src ? !run.src.on ? Pop.why("bad", "Pump has no power: 0 m head lift")
       : Pop.why(seg.hl === "bad" ? "bad" : "serious", `Too high: piece at ${fmtNum(seg.z, 1)} m, fluid reaches ${fmtNum(run.ceil, 1)} m <small>(−${fmtNum(Math.max(0, seg.z - run.ceil), 1)} m)</small>`) : "") +
+    (seg?.mk ? Pop.why("serious", belt ? `Bottleneck: the producers before it can produce ${fmtRate(seg.mk)} items/min`
+      : `Bottleneck: ${fmtRate(seg.mk)} m³/min has to get through it, from the producers at one side to the consumers at the other`) : "") +
+    (seg?.tk ? Pop.why("serious", `Bottleneck: the consumers after it can consume ${fmtRate(seg.tk)} items/min`) : "") +
+    (seg?.bn && !seg.mk && !seg.tk ? Pop.why("serious", `Bottleneck: it has to carry all that a faster ${belt ? "belt" : "pipe"} does`) : "") +
     Pop.sec("This piece") + Pop.row("Carries up to", belt ? `${fmtNum(BELT_IPM[t])}${Pop.unit("items/min")}` : `${fmtNum(PIPE_M3[t])}${Pop.unit("m³/min")}`) +
     (lift ? Pop.row("Lifts", `${fmtNum(seg.h, 1)}${Pop.unit("m " + (seg.up ? "up" : "down"))}`) : "") +
     (!belt && seg?.c != null ? (seg.fl ? Pop.item(seg.fl, `${Math.round(seg.c * 100)}%${Pop.unit("full")}`) : Pop.row("Holds", "empty")) +
        Pop.row("Flow", `${fmtRate(Math.abs(seg.f || 0))}${Pop.unit("m³/min")}`) : "") +
     (!belt && seg?.z != null ? Pop.row("Highest point", `${fmtNum(seg.z, 1)}${Pop.unit("m")}`) : "") +
     (!belt ? pipeHeadLift(seg) : "") +
+    [["prod", "Production", belt ? "unknown" : "no producers"], ["cons", "Consumption", "no consumers"]].map(([side, title, none]) => {   // what is put on it and taken off it
+      const list = sideRows(n, side, unit, side === "prod" && n.items || []);
+      return Pop.sec(`${title}${n[side] ? NOW_MAX : ""}`) + (list.slice(0, 6).join("") || Pop.note(netEnds(n, side, true) || none)) + (list.length > 6 ? Pop.note(`+${list.length - 6} more`) : "") + (side === "cons" ? shortNotes(n) : ""); }).join("") +
     Pop.sec("Whole network") + Pop.row("Length", n.len >= 1000 ? `${fmtNum(n.len / 1000, 1)}${Pop.unit("km")}` : `${fmtNum(n.len)}${Pop.unit("m")}`) +
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
-    Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : "–") +
+    Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
     (n.open ? Pop.row("Open ends", `<span class="warn-text">${n.open}</span>`) : "") +
-    Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => Pop.row(esc(k), `×${c}`)).join("") || Pop.note("nothing found")) +
+    Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => {   // and what its producers and consumers make and take of what the network carries
+      const r = [["prod", "producing"], ["cons", "consuming"]].map(([side, verb]) => [verb, [0, 1].map(i => Object.values(n[side] || {}).reduce((a, kinds) => a + (kinds[k]?.[i] || 0), 0))])
+        .filter(([, v]) => v[1]).map(([verb, v]) => `<small>${verb}</small> ${rateText(v)}`);
+      return r.length ? r.map((t, i) => Pop.row(i ? "" : `${esc(k)} <small>×${c}</small>`, t)).join("") : Pop.row(esc(k), `×${c}`); }).join("") || Pop.note("nothing found")) +
     (kinds.length > 6 ? Pop.note(`+${kinds.length - 6} more kinds`) : "");
 }
+
+// what a network's producers make (side "prod") and its consumers take ("cons") of what it carries, the most first: per item
+// v = [now, if they ran non-stop at their clock speeds] per minute, and kinds = the same per kind of machine, with how many
+// there are. Shown the way the Production tab shows a machine's rates: now / max
+const netSide = (n, side) => Object.entries(n[side] || {}).map(([item, kinds]) => ({ item, kinds: Object.entries(kinds),
+  v: [0, 1].map(i => Object.values(kinds).reduce((a, k) => a + k[i], 0)) })).sort((a, b) => b.v[1] - a.v[1]);
+// ⚠ what its consumers take more of than its producers make: now (by more than a quarter, and 3% of what they can take:
+// the rates are averages that lag, so less means nothing) and at most. Items no machine on the network makes are left out
+const netShort = n => { const p = netSide(n, "prod"), both = netSide(n, "cons").map(c => [c, p.find(x => x.item === c.item)]).filter(x => x[1]);
+  return { now: both.filter(([c, m]) => c.v[0] - m.v[0] > Math.max(0.25 * m.v[0], 0.03 * c.v[1])), max: both.filter(([c, m]) => c.v[1] > m.v[1] * 1.001) }; };
+const shortNotes = n => { const s = netShort(n), per = v => `${fmtRate(v)}${n.kind === "belt" ? "" : " m³"}/min`;
+  const who = c => Object.keys(n.cons).length > 1 ? `${esc(c.item)}: consumers` : "Consumers";   // which item, if it takes several
+  const l = [...s.now.map(([c, m]) => `${who(c)} consume ${per(c.v[0])} now, producers produce ${per(m.v[0])}`),
+             ...s.max.map(([c, m]) => `${who(c)} can consume ${per(c.v[1])}, producers can produce ${per(m.v[1])}`)];
+  return l.slice(0, 4).map(t => Pop.note("⚠ " + t, "warn-text")).join("") + (l.length > 4 ? Pop.note(`+${l.length - 4} more`) : "") +
+    (l.length && n.from?.length ? Pop.note(`the rest comes ${netEnds(n, "prod", true)}`) : ""); };
+// a popup's rows for that: each item with its rate, then the items put on the network that nothing on it makes (out of storage or a station)
+const sideRows = (n, side, unit, put = []) => { const f = netSide(n, side);
+  return [...f.map(x => Pop.item(x.item, rateText(x.v, unit))), ...put.filter(i => !f.some(x => x.item === i)).map(i => Pop.item(i, `<span class="muted">${netEnds(n, side, true) || "no producers"}</span>`))]; };
+// where its things come from (side "prod") or go to ("cons") when no machine makes or takes them: the kinds of storage,
+// station and sink at its ends, by name (full) or in a word
+const END_WORD = name => /Station|Platform/.test(name) ? "station" : /Container|Buffer/.test(name) ? "storage" : /Uploader/.test(name) ? "depot" : /Sink/.test(name) ? "sink" : /Drone Port/.test(name) ? "drone port" : name;
+const netEnds = (n, side, full) => { const l = n[side === "prod" ? "from" : "to"] || [];
+  return l.length ? `${side === "prod" ? "from" : "to"} ${[...new Set(l.map(full ? esc : END_WORD))].join(", ")}` : ""; };
+const rateText = (v, unit = "") => `${fmtRate(v[0])} / ${fmtRate(v[1])}${unit && Pop.unit(unit)}`, NOW_MAX = " (now / max)";
 
 // the head-lift lines of a pipe piece's popup: what pushes the fluid here, how high that reaches, and this piece
 function pipeHeadLift(seg) {
@@ -894,7 +949,7 @@ class MapView {
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
     const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: 3000 }, ...Vehicles.networkLayers(),
-                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
+                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics, k => this.layers.find(l => l.key === k)?.on), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!l.always || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];

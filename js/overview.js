@@ -100,7 +100,19 @@ const Overview = (() => {
       if (runs.length) add(runs.some(r => r.sev === "bad" && r.live !== "empty") ? "bad" : "warn", `${runs.length} pipe run${runs.length > 1 ? "s go" : " goes"} higher than ${runs.length > 1 ? "their" : "its"} pump, extractor or buffer can push${fluids.length ? ` (${fluids.slice(0, 3).join(", ")})` : ""}${sure.length ? ` — ${sure.length} already stay${sure.length > 1 ? "" : "s"} empty past that point` : ""}`, "pipes");
       if (pumps.length) add(pumps.some(p => p.sev === "bad") ? "bad" : "warn", `${pumps.length} pump${pumps.length > 1 ? "s are" : " is"} working past ${pumps.length > 1 ? "their" : "its"} head lift — flow drops${pumps.some(p => p.sev === "bad") ? " or stops" : ""}`, "pipes");
     }
-    for (const kind of ["belt", "pipe"]) {   // unconnected ends, on the Belts and Pipes tabs
+    // belts that carry less than their producers can make or their consumers take, and pipes that carry less than has to
+    // get through them (a network's worst one; the furthest short first)
+    const short = new Map();
+    for (const b of [...Logistics.belts, ...Logistics.lifts, ...Logistics.pipes]) { const n = Logistics.byId.get(b.n), pipe = n?.kind === "pipe", cap = (pipe ? PIPE_M3 : BELT_IPM)[b.t];
+      for (const [k, who] of [["mk", pipe ? "its machines need" : "producers can produce"], ["tk", "consumers can consume"]]) if (b[k] && !(short.get(b.n)?.gap >= b[k] - cap))
+        short.set(b.n, { pipe, gap: b[k] - cap, text: `${(pipe ? Object.keys(n.prod || {}) : n?.items)?.[0] || "unknown items"} (a ${fmtNum(cap)}/min ${pipe ? "pipe" : "belt"}, ${who} ${fmtRate(b[k])})` }); }
+    for (const [pipe, title] of [[false, "Belts too slow for their producers or consumers"], [true, "Pipes too small for their producers and consumers"]]) {
+      const worst = [...short.values()].filter(s => s.pipe === pipe).sort((a, b) => b.gap - a.gap);
+      if (worst.length) add("warn", `${title}: ${worst.slice(0, 3).map(s => s.text).join(", ")}${worst.length > 3 ? ` +${worst.length - 3} more` : ""}`, pipe ? "pipes" : "belts");
+    }
+    for (const kind of ["belt", "pipe"]) {   // other bottlenecks and unconnected ends, on the Belts and Pipes tabs
+      const slow = Logistics.networks.filter(n => n.kind === kind && n.cap && !short.has(n.id)).length;
+      if (slow) add("info", `${slow} ${kind} network${slow > 1 ? "s have" : " has"} a slow ${kind} in a faster line`, kind + "s");
       const nets = Logistics.networks.filter(n => n.kind === kind && n.open), ends = nets.reduce((a, n) => a + n.open, 0);
       if (ends) add("info", `${ends} ${kind} end${ends === 1 ? " isn't" : "s aren't"} connected to anything (${nets.length} network${nets.length > 1 ? "s" : ""})`, kind + "s");
     }
