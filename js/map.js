@@ -88,7 +88,7 @@ const playerLayer = () => ({ key: "players", group: "People", label: "Players", 
 // Every map can show everything (one Layers menu with every kind of thing); each kind comes from a shared source that
 // fetches only while it's needed: a tab that uses its data is open (src.need() from that tab), or a map on the open
 // tab has one of its layers switched on (see every() in poll.js). Switching a layer on fetches it at once.
-const wanted = src => src.tabs.has(activeTab) || [...src.maps].some(mv => mv.tab === activeTab && mv.layers.some(l => l.on && !l.own && src.owns(l.key)));
+const wanted = src => src.tabs.has(activeTab) || [...src.maps].some(mv => mv.tab === activeTab && mv.layers.some(l => l.on && !l.own && !l.always && src.owns(l.key)));   // (always: see logisticsLayers; it shows nothing on its own)
 // start a source's timer (if it isn't running) and fetch now if it's wanted and has nothing yet
 function runSource(src, ms) {
   if (!src.timer) src.timer = every(() => src.poll(), ms, () => wanted(src), true);
@@ -668,7 +668,7 @@ const FactorySrc = {
   },
 };
 // Vehicles on any map: one arrow per vehicle, coloured by status (the Vehicles tab draws its own, per type).
-const VEH_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
+const VEH_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", full: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
 const VehSrc = {
   list: [], maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false, owns: k => k === "veh",
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 3000); },
@@ -685,7 +685,7 @@ const VehSrc = {
   },
   push(mv) {
     mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, z: v.loc.z, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles",
-      label: `${v.type} ${shortId(v.id)} · ${Vehicles.STATUS_LABEL[v.status]}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
+      label: `${v.type} ${shortId(v.id)} · ${Vehicles.statusLabel(v)}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
   },
 };
 // Resource nodes and collectibles on any map (the Progression tab draws its own, with its resource picker)
@@ -741,7 +741,7 @@ const LEGEND_SETS = {
   gens:      { name: "Generators", shape: "diamond", list: () => Power.G_STATUS },
   gensShared: { name: "Generators", shape: "diamond", list: () => ({ ...Power.G_STATUS, running: { ...Power.G_STATUS.running, color: GEN_COLOR } }) },
   consumers: { name: "Consumers", list: () => ({ on: { label: "Powered", color: "#8c94a1" }, off: { label: "No power", color: "var(--bad)" } }) },
-  vehicles:  { name: "Vehicles", shape: "arrow", list: () => ({ moving: { label: "Moving", color: VEH_COLOR.moving }, docking: { label: "Docking", color: VEH_COLOR.docking },
+  vehicles:  { name: "Vehicles", shape: "arrow", list: () => ({ moving: { label: "Moving", color: VEH_COLOR.moving }, docking: { label: "Docking", color: VEH_COLOR.docking }, full: { label: "Output full", color: VEH_COLOR.full },
                stopped: { label: "Stopped", color: VEH_COLOR.stopped }, driven: { label: "Driven", color: VEH_COLOR.driven }, error: { label: "Problem", color: VEH_COLOR.error } }) },
   sinks:     { name: "AWESOME Sinks", shape: "drain", list: () => ({ on: { label: "Powered", color: "#818cf8" }, off: { label: "No power", color: "var(--bad)" } }) },
 };
@@ -896,7 +896,7 @@ class MapView {
     const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: 3000 }, ...Vehicles.networkLayers(),
                     ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
-    for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
+    for (const l of shared) l.on = l.key === "players" || !!l.always || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
     this.points = {}; this.hoverId = null; this.fitted = false;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
@@ -1051,7 +1051,7 @@ class MapView {
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;
       if (!sel && !p && !seg && !this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) {
-        const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: STATION_LAYER[st.kind] };
+        const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: st.key };
       }
       this.markLegend(sel);
       this.canvas.style.cursor = p || seg || tip ? "pointer" : "";
@@ -1195,7 +1195,7 @@ class MapView {
     const src = !l.own && SOURCES.find(x => x.owns(l.key));
     if (src && !src.loaded) return "–";
     if (!l.own && NET_KEYS().includes(l.key) && !Vehicles.hasNetworkData()) return "–";
-    return l.count ? l.count() : (this.points[l.key] || []).length;
+    return l.count ? l.count(this) : (this.points[l.key] || []).length;
   }
   // what the markers on this map mean: status colours of the status-coloured layers that are on, then a key for the
   // other layers that are on and have something to show. Only rebuilt when it changes.
@@ -1798,5 +1798,5 @@ class MapView {
   }
 }
 
-const NET_KEYS = () => Vehicles.networkLayers().map(l => l.key);
+const NET_KEYS = () => Vehicles.networkLayers().filter(l => !l.always).map(l => l.key);   // (not Problem: it shows nothing on its own)
 SOURCES.push(Players, Logistics, PowerNet, Storage, Hyper, FactorySrc, VehSrc, ResSrc);

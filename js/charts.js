@@ -340,13 +340,15 @@ function hbars(el, rows, { color = "var(--s1)", capColor = "var(--s1-dim)" } = {
 
 // ---- shared small helpers for the new tabs ----------------------------------------------------
 const iconSlug = name => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const WARN = `<b class="warn-text">⚠</b>`;   // the mark on what needs a look
 const icon = (name, cls = "icon") => name ? `<img class="${cls}" src="/img/icons/${iconSlug(name)}.png?v=2" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : "";
 const pct = v => v == null || isNaN(v) ? "–" : `${Math.round(v)}%`;
 const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || "var(--accent)"}"></i></span>`;
 
 // sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
-//           tip?(row) -> html, filter? }] — title and tip show in the hover popup, over the header and over a cell.
+//           tip?(row) -> html, hide?(rows) -> bool, filter? }] — title and tip show in the hover popup, over the header
+// and over a cell; a column with hide() is left out while that's true (one the game doesn't report yet, say).
 // A filter row under the headers:
 //   filter: { text: row => string, placeholder? }                         search box (all words must match)
 //   filter: { value: row => string | string[], all?: () => [{ value, label?, group? }], label?: value => html, noun? }
@@ -364,7 +366,7 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // when a refresh moves rows around it. highlight(pred) lights rows up (hovering the map) until the next call.
 class DataTable {
   constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, onFilter, virtual = false, key = r => r.id, isSel = () => false } = {}) {
-    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
+    Object.assign(this, { el, cols, all: cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
     if (virtual) el.addEventListener("scroll", () => {
       if (!this.vRaf) this.vRaf = requestAnimationFrame(() => { this.vRaf = 0; this.renderWindow(false); });
     }, { passive: true });
@@ -498,6 +500,11 @@ class DataTable {
   }
   render(rows, hold = true) {   // hold: keep the selected row where it is on screen (not when sorting or filtering)
     this.rows = rows;
+    const cols = this.all.filter(c => !c.hide?.(rows));
+    if (cols.length !== this.cols.length) {   // a column came or went
+      this.cols = cols; this.measured = false;
+      [...this.filterRow?.children || []].forEach((th, i) => { th.hidden = !cols.includes(this.all[i]); });
+    }
     // not on screen (its tab isn't shown): it keeps what it shows, and its place, until it is again (see the ResizeObserver)
     if (this.sorted && !this.el.getClientRects().length) return void (this.late = hold ? this.late || 1 : 2);
     this.late = 0;
