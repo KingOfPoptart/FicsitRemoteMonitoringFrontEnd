@@ -142,8 +142,8 @@ const SinkTab = (() => {
     $("skSinkCount").textContent = `${sinkTable.filtered.length} of ${rows.length}`;
     $("skSinkClear").disabled = !sinkTable.hasFilters();
     const avg = Sink.avg(s);
-    $("skNote").innerHTML = tot && avg != null ? `The machines feeding the sinks make up to <b>${Sink.k(tot)}</b> points/min${selRow ? " for this sink" : ""}; ${selRow ? "all sinks together" : "the sinks"} actually take in <b>${Sink.k(avg)}</b>/min (10-minute average). ` +
-      `The difference goes elsewhere at splitters (marked ≤) — a sink on an overflow only gets what the rest of the factory doesn't use.` : "";
+    $("skNote").innerHTML = tot && avg != null ? `The machines feeding the sinks produce up to <b>${Sink.k(tot)}</b> points/min${selRow ? " for this sink" : ""}; ${selRow ? "all sinks together" : "the sinks"} actually take in <b>${Sink.k(avg)}</b>/min (10-minute average). ` +
+      `The difference goes elsewhere at splitters (marked ≤) — a sink on an overflow only gets what the rest of the factory doesn't consume.` : "";
   }
 
   function placeSinks() {
@@ -205,13 +205,13 @@ const SinkTab = (() => {
     chart = new LineChart($("skChart"), { height: 200, fill: true, unit: "pts/min", fmt: v => Sink.k(v), empty: "No readings yet." });
     itemTable = new DataTable($("skItems"), [
       { key: "item", label: "Item", minW: 170, val: r => r.item, filter: { value: r => r.item, noun: "items", label: v => icon(v, "icon sm") + esc(v) }, cell: r => itemCell(r.item) },
-      { key: "rate", label: "Made", num: true, minW: 74, title: "What the machines feeding the sinks make per minute now (some may go elsewhere at splitters)", val: r => r.rate,
+      { key: "rate", label: "Produced", num: true, minW: 74, title: "What the machines feeding the sinks produce per minute now (some may go elsewhere at splitters)", val: r => r.rate,
         cell: r => `${fmtRate(r.rate)}<span class="muted sub">/min</span>` },
       { key: "pts", label: "Points", num: true, minW: 66, title: "Sink points for one of this item", val: r => r.pts, cell: r => fmtNum(r.pts) },
-      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Made per minute × points. ≤ = a splitter on the way sends some of it elsewhere", val: r => r.ptsMin, cell: r => upTo(r.ptsMin, r.split) },
+      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Produced per minute × points. ≤ = a splitter on the way sends some of it elsewhere", val: r => r.ptsMin, cell: r => upTo(r.ptsMin, r.split) },
       { key: "share", label: "Share", num: true, fitContent: true, minW: 110, title: "Its part of the points the feeding machines could send", val: r => r.share,
         cell: r => `<span class="cell-split">${bar(r.share, SINK_COLOR)}<span>${pct(r.share * 100)}</span></span>` },
-      { key: "srcs", label: "Machines", num: true, minW: 74, title: "Machines making it, and the recipes they use", val: r => r.srcs.size,
+      { key: "srcs", label: "Machines", num: true, minW: 74, title: "Machines producing it, and the recipes they use", val: r => r.srcs.size,
         cell: r => `${r.srcs.size}<br><span class="muted sub">${esc([...r.recipes].join(", "))}</span>` },
       { key: "sinks", label: "Sinks", num: true, minW: 56, val: r => r.sinks.size, cell: r => r.sinks.size },
     ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.items", empty: "Nothing traced into the sinks.", onFilter: render,
@@ -219,7 +219,7 @@ const SinkTab = (() => {
     sinkTable = new DataTable($("skSinks"), [
       { key: "name", label: "Sink", minW: 170, val: r => r.name, filter: { text: r => r.name },
         cell: r => `<span class="with-icon">${r.items[0] ? icon(r.items[0].item, "icon sm") : ""}${esc(r.name)}</span>` },
-      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Up to: what the machines feeding it make × points", val: r => r.ptsMin,
+      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Up to: what the machines feeding it produce × points", val: r => r.ptsMin,
         cell: r => r.ptsMin ? upTo(r.ptsMin, r.split) : `<span class="muted">–</span>` },
       { key: "feeds", label: "Fed by", minW: 200, val: r => r.items.map(i => i.item).join(", "),
         filter: { value: r => r.items.map(i => i.item), noun: "items", label: v => icon(v, "icon sm") + esc(v) },

@@ -27,7 +27,7 @@ const Production = (() => {
     try { return { ...d, ...JSON.parse(localStorage.getItem("pt.ui") || "{}") }; } catch { return d; } })();
   const saveUi = () => { try { localStorage.setItem("pt.ui", JSON.stringify(ui)); } catch {} };
   let itemTable, machineTable, chart, map, selMachine = null;
-  const relation = m => !selected ? null : m.outputs.some(o => o.name === selected) ? "make" : m.inputs.some(i => i.name === selected) ? "use" : null;
+  const relation = (m, item = selected) => !item ? null : m.outputs.some(o => o.name === item) ? "make" : m.inputs.some(i => i.name === item) ? "use" : null;
   // every production machine / extractor in the game, for the Building filter (ones you haven't built are greyed out)
   const GAME_BUILDINGS = ["Smelter", "Foundry", "Constructor", "Assembler", "Manufacturer", "Refinery", "Packager", "Blender",
     "Particle Accelerator", "Converter", "Quantum Encoder", "Miner Mk.1", "Miner Mk.2", "Miner Mk.3", "Water Extractor",
@@ -337,7 +337,7 @@ const Production = (() => {
     const it = items.get(selected);
     $("pDetailTitle").innerHTML = selected ? `${icon(selected)}<span>${esc(selected)}</span>` : "Item details";
     $("pDetailTitle").closest(".p-detail").classList.toggle("none", !selected);   // nothing picked: a one-line strip, the tables get the room
-    if (!it) { $("pDetailBody").innerHTML = `<p class="muted">${selected ? `No machine makes or uses ${esc(selected)} right now.` : "Click an item in the Items table to see where it's made and used, and to highlight those machines."}</p>${selected ? recipeList(selected) : ""}`; return; }
+    if (!it) { $("pDetailBody").innerHTML = `<p class="muted">${selected ? `No machine produces or consumes ${esc(selected)} right now.` : "Click an item in the Items table to see where it's produced and consumed, and to highlight those machines."}</p>${selected ? recipeList(selected) : ""}`; return; }
     const u = unitOf(it.name);
     const lines = (g, verb) => {
       const rows = [...g.values()].sort((a, b) => b.cur - a.cur);
@@ -350,7 +350,7 @@ const Production = (() => {
         <div><span class="muted">Consuming</span><b>${fmtRate(it.cons)}</b> <span class="muted">${u}</span></div>
         <div><span class="muted">Net</span><b>${netCell(it)}</b> <span class="muted">${u}</span></div>
         <div><span class="muted">Capacity</span><b>${fmtRate(it.maxProd)}</b> <span class="muted">${u}</span></div></div>
-      <div class="detail-lists"><div><h3>Made by</h3>${lines(it.producers, "makes")}</div><div><h3>Used by</h3>${lines(it.consumers, "uses")}</div></div>
+      <div class="detail-lists"><div><h3>Produced by</h3>${lines(it.producers, "produces")}</div><div><h3>Consumed by</h3>${lines(it.consumers, "consumes")}</div></div>
       ${recipeList(it.name)}`;
   }
 
@@ -366,8 +366,8 @@ const Production = (() => {
     $("pClear").disabled = !(machineTable.hasFilters() || selected || selMachine);
     const mk = vm.filter(m => relation(m) === "make").length, us = vm.filter(m => relation(m) === "use").length;
     $("pMachCount").textContent = `${vm.length} of ${machines.length}`;
-    $("pFocus").innerHTML = selected ? `<span class="key make"></span>${mk} make · <span class="key use"></span>${us} use ${icon(selected, "icon sm")}<b>${esc(selected)}</b>
-      <span class="muted">— marked in this table and ringed on the map</span> <button class="b" id="pUnfocus">Clear highlight</button>` : "";
+    $("pFocus").innerHTML = selected ? `<span class="key make"></span>${mk} produce · <span class="key use"></span>${us} consume ${icon(selected, "icon sm")}<b>${esc(selected)}</b>
+      <span class="muted">— marked in this table and ringed on the map</span>` : "";
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
     for (const m of vm) if (m.loc) {
       const key = byType.has("b:" + m.building) ? "b:" + m.building : "b:Other";
@@ -383,11 +383,14 @@ const Production = (() => {
     renderDetail();
   }
 
-  // on the map: the selected machine, or the machines that make (blue) and use (orange) the selected item, ringed
+  // on the map: the selected machine, or the machines that produce (blue) and consume (orange) the selected item, ringed;
+  // and, faintly, those of the item under the mouse in the Items table
+  let preview = "";
   function emphasize() {
-    map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]])
-      : selected && new Map(machineTable.filtered.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])));
+    const rings = item => new Map(machineTable.filtered.filter(m => relation(m, item)).map(m => [m.id, relation(m, item) === "make" ? "var(--s1)" : "var(--s2)"]));
+    map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]]) : selected && rings(selected), preview && preview !== selected && rings(preview));
   }
+  function setPreview(item) { if (item !== preview) { preview = item; emphasize(); } }
   // one thing is selected at a time: an item (its details, history and machines), a machine, or nothing
   function select(kind, id) {
     const item = selected;
@@ -435,7 +438,7 @@ const Production = (() => {
     return starved.length ? { kind: "starved", items: starved } : null;
   }
   function whyPop(m) {
-    if (m.status === "nopower") return Pop.powerWhy({ CircuitID: m.circuitId, FuseTriggered: m.fuse }) || Pop.why("bad", "No power: nothing is reaching it from its grid");
+    if (m.status === "nopower") return Pop.powerWhy({ CircuitID: m.circuitId, FuseTriggered: m.fuse }, true);
     if (m.status === "norecipe" || m.status === "paused" || m.eff >= 99.5) return "";
     const lost = o => Pop.short(o.cur, o.max, unitOf(o.name)), s = stuckOn(m);
     if (s?.kind === "full") return Pop.why("info", `Output full: ${s.items.map(o => esc(o.name)).join(", ")}${lost(s.items[0])}`);
@@ -459,8 +462,8 @@ const Production = (() => {
       if (purity || base) html += popSection("Node") + (purity ? popRow("Purity", purity) : "") +
         (clock < 250 ? popRow("At 250% clock", perMin(out.max / clock * 250, out.name)) : "");
     } else {
-      if (m.outputs.length) html += popSection("Makes (now / max)") + m.outputs.map(o => popRow(`${icon(o.name, "icon sm")}${esc(o.name)}`, `${fmtRate(o.cur)} / ${perMin(o.max, o.name)}`)).join("");
-      if (m.inputs.length) html += popSection("Uses (now / max)") + m.inputs.map(i => popRow(`${icon(i.name, "icon sm")}${esc(i.name)}`, `${fmtRate(i.cur)} / ${perMin(i.max, i.name)}`)).join("");
+      if (m.outputs.length) html += popSection("Produces (now / max)") + m.outputs.map(o => popRow(`${icon(o.name, "icon sm")}${esc(o.name)}`, `${fmtRate(o.cur)} / ${perMin(o.max, o.name)}`)).join("");
+      if (m.inputs.length) html += popSection("Consumes (now / max)") + m.inputs.map(i => popRow(`${icon(i.name, "icon sm")}${esc(i.name)}`, `${fmtRate(i.cur)} / ${perMin(i.max, i.name)}`)).join("");
     }
     html += popSection("Machine") + popRow("Productivity", pct(m.eff)) + Pop.grid(m.circuitId) +
       popRow("Clock", `${pct(m.clock)}${m.shards ? ` <small>· ${m.shards} shard${m.shards > 1 ? "s" : ""}</small>` : ""}${m.sloops ? ` <small>· ${m.sloops} Somersloop${m.sloops > 1 ? "s" : ""}</small>` : ""}`) +
@@ -508,11 +511,11 @@ const Production = (() => {
       { key: "cons", label: "Consuming", minW: 100, title: "Consumed per minute right now, by machines and generators (fuel, water)", num: true, val: r => r.cons, cell: r => rateCell(r.cons, r.name) },
       { key: "net", label: "Net", minW: 58,
         filter: { value: r => r.net < -Math.max(0.01, r.prod * 0.015) ? "Shortfall" : r.net > Math.max(0.01, r.prod * 0.015) ? "Surplus" : "Balanced", noun: "",
-                  all: () => ["Shortfall", "Balanced", "Surplus"].map(value => ({ value })) }, title: "Producing − consuming, per minute (red = used faster than made)", num: true, val: r => r.net, cell: netCell },
-      { key: "cap", label: "Capacity", minW: 86, title: "What the machines making it could produce per minute at 100% productivity; underneath, how much of that is in use", num: true,
+                  all: () => ["Shortfall", "Balanced", "Surplus"].map(value => ({ value })) }, title: "Producing − consuming, per minute (red = consumed faster than produced)", num: true, val: r => r.net, cell: netCell },
+      { key: "cap", label: "Capacity", minW: 86, title: "What the machines producing it could produce per minute at 100% productivity; underneath, how much of that is in use", num: true,
         val: r => r.maxProd, cell: r => r.maxProd ? `${rateCell(r.maxProd, r.name)}<br><span class="muted sub">${pct(r.prod / r.maxProd * 100)} in use</span>` : `<span class="muted">–</span>` },
-      { key: "np", label: "Producers", minW: 90, filter: { value: r => count(r.producers) ? "Made" : "Not made", noun: "", all: () => [{ value: "Made" }, { value: "Not made" }] }, title: "Number of machines making it", num: true, val: r => count(r.producers), cell: r => count(r.producers) || `<span class="muted">0</span>` },
-      { key: "nc", label: "Consumers", minW: 94, filter: { value: r => count(r.consumers) ? "Used" : "Not used", noun: "", all: () => [{ value: "Used" }, { value: "Not used" }] }, title: "Number of machines and generators using it", num: true, val: r => count(r.consumers), cell: r => count(r.consumers) || `<span class="muted">0</span>` },
+      { key: "np", label: "Producers", minW: 90, filter: { value: r => count(r.producers) ? "Made" : "Not made", noun: "", all: () => [{ value: "Made", label: "Produced" }, { value: "Not made", label: "Not produced" }] }, title: "Number of machines producing it", num: true, val: r => count(r.producers), cell: r => count(r.producers) || `<span class="muted">0</span>` },
+      { key: "nc", label: "Consumers", minW: 94, filter: { value: r => count(r.consumers) ? "Used" : "Not used", noun: "", all: () => [{ value: "Used", label: "Consumed" }, { value: "Not used", label: "Not consumed" }] }, title: "Number of machines and generators consuming it", num: true, val: r => count(r.consumers), cell: r => count(r.consumers) || `<span class="muted">0</span>` },
     ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", onFilter: () => render(), key: r => r.name, isSel: r => r.name === selected, rowAttrs: r => `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}"` });
 
     machineTable = new DataTable($("pMachines"), [
@@ -563,10 +566,11 @@ const Production = (() => {
       }
       if (e.target.closest("#pClear")) { machineTable.clearFilters(); if (selected || selMachine) select(null); return; }
       if (e.target.closest("#pItemClear")) { itemTable.clearFilters(); return; }
-      if (e.target.closest("#pUnfocus")) select(null);
     });
     onPick(root, "tr[data-item], tr[data-mid]", ({ dataset: d }) => d.item ? pick("item", d.item) : pick("machine", d.mid));
-    // hover a machine: its inventories
+    // hover an item: its machines on the map; hover a machine: its inventories
+    $("pItems").addEventListener("mousemove", e => setPreview(e.target.closest("tr[data-item]")?.dataset.item || ""));
+    onLeave($("pItems"), () => setPreview(""));
     $("pMachines").addEventListener("mousemove", e => {
       const tr = e.target.closest("tr[data-mid]"), m = tr && machines.find(x => x.id === tr.dataset.mid);
       map.highlight(m ? m.id : null);

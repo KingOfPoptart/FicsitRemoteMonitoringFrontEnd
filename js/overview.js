@@ -89,7 +89,7 @@ const Overview = (() => {
       if (by("nopower")) add("bad", `${by("nopower")} machines have no power`, "production");
       if (by("starved")) add("warn", `${by("starved")} machines are starved of input`, "production");
       const shorts = [...prod.items.values()].filter(Production.isShort).sort((a, b) => a.net - b.net);
-      if (shorts.length) add("warn", `Used faster than made: ${shorts.slice(0, 4).map(i => `${i.name} (${fmtRate(i.net)}/min)`).join(", ")}${shorts.length > 4 ? ` +${shorts.length - 4} more` : ""}`, "production");
+      if (shorts.length) add("warn", `Consumed faster than produced: ${shorts.slice(0, 4).map(i => `${i.name} (${fmtRate(i.net)}/min)`).join(", ")}${shorts.length > 4 ? ` +${shorts.length - 4} more` : ""}`, "production");
       if (by("full")) add("info", `${by("full")} machines are stopped with full output (backed up)`, "production");
     }
     const hl = Logistics.headlift;
@@ -167,7 +167,7 @@ const Overview = (() => {
         <div class="stack-key">${segs.map(k => `<span><i style="background:${S[k].color}"></i>${cnt[k]} ${S[k].label.toLowerCase()}</span>`).join("")}</div>
         <h3>Top products <span class="muted">per minute</span></h3>
         <div class="two-col">${top.map(i => `<div class="kvrow"><span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)}</span><b>${fmtRate(i.prod)}${i.fluid ? ` <small class="muted">m³</small>` : ""}</b></div>`).join("")}</div>
-        ${shorts.length ? `<h3>Used faster than made</h3><div class="two-col">${shorts.slice(0, 6).map(i => `<div class="kvrow"><span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)}</span><b class="bad-text">−${fmtRate(-i.net)}</b></div>`).join("")}</div>` : ""}`;
+        ${shorts.length ? `<h3>Consumed faster than produced</h3><div class="two-col">${shorts.slice(0, 6).map(i => `<div class="kvrow"><span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)}</span><b class="bad-text">−${fmtRate(-i.net)}</b></div>`).join("")}</div>` : ""}`;
     }
 
     // ---- Vehicles: a row per type with its picture and status counts; stuck vehicles by name
