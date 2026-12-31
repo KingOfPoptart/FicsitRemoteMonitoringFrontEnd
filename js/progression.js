@@ -260,7 +260,7 @@ const Progression = (() => {
     emphasize();
     // frame the map once the collectibles and nodes have loaded (players arrive first and would otherwise set the zoom)
     if (!framed && data.getArtifacts && data.getResourceNode) { framed = true; map.autoFit(() => ui.node.length ? map.fitEmphasis() : map.fit()); }
-    $("pgNodeFilter").innerHTML = ui.node.length ? `Selected: <b>${ui.node.map(esc).join(", ")}</b> <button class="b" data-clear-node>Clear</button>` : "click to select; Ctrl/Cmd-click or use checkboxes for multiple";
+    $("pgNodeFilter").innerHTML = ui.node.length ? `Selected: <b>${ui.node.map(esc).join(", ")}</b> <button class="b clear" data-clear-node>Clear</button>` : "click to select; Ctrl/Cmd-click or use checkboxes for multiple";
   }
 
   function render() {

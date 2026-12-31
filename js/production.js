@@ -488,7 +488,7 @@ const Production = (() => {
   function init() {
     root.innerHTML = `<div class="mt-left">
       <div class="toolbar">
-        <input class="f-input search" id="pSearch" placeholder="Search items, recipes, buildings…" value="${esc(ui.q)}">
+        <span><input class="f-input search" id="pSearch" placeholder="Search items, recipes, buildings…" value="${esc(ui.q)}">${CLEAR_X}</span>
         <div class="seg-group"><span class="lbl">Items</span><span id="pModes"></span></div>
         <div class="seg-group"><span class="lbl">Machines</span><span id="pStSeg"></span></div>
         <div class="seg-group right"><span class="lbl">History</span><span id="pRange"></span></div>
@@ -499,10 +499,10 @@ const Production = (() => {
         <div class="pcol">
           <section class="card p-items"><div class="card-head"><h2>Items</h2><span class="hint" id="pItemCount"></span>
             <span class="hint">per minute, fluids in m³</span>
-            <button class="b" id="pItemClear">Clear filters</button></div>
+            <button class="b clear" id="pItemClear">Clear filters</button></div>
             <div class="table-wrap dtw" id="pItems"></div></section>
           <section class="card p-mach"><div class="card-head"><h2>Machines</h2><span class="hint" id="pMachCount"></span>
-              <button class="b" id="pClear">Clear filters</button></div>
+              <button class="b clear" id="pClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="pMachines"></div></section>
           <section class="card p-detail"><div class="card-head"><h2 id="pDetailTitle" class="with-icon"></h2></div>
             <div class="detail-grid"><div id="pChart"></div><div id="pDetailBody"></div></div></section>

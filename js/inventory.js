@@ -77,12 +77,12 @@ const InventoryTab = (() => {
       <div class="pgrid">
         <div class="pcol">
           <section class="card iv-players"><div class="card-head"><h2>Player inventory</h2><span class="hint" id="ivPCount"></span>
-            <button class="b" id="ivPClear">Clear filters</button></div>
+            <button class="b clear" id="ivPClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="ivPlayers"></div></section>
         </div>
         <div class="pcol">
           <section class="card iv-depot"><div class="card-head"><h2>Dimensional Depot</h2><span class="hint" id="ivDCount"></span>
-            <button class="b" id="ivDClear">Clear filters</button></div>
+            <button class="b clear" id="ivDClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="ivDepot"></div></section>
         </div>
       </div>`;

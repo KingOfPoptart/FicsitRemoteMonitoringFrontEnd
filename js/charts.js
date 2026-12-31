@@ -121,15 +121,28 @@ function setSeg(el, html) {
   const t = document.createElement("template"); t.innerHTML = html.trim();
   const fresh = t.content.querySelectorAll("button"), old = el.querySelectorAll("button");
   const key = list => [...list].map(b => b.dataset.g + ":" + b.dataset.v).join("|");
-  if (!old.length || key(old) !== key(fresh)) { el.innerHTML = html; return; }
-  fresh.forEach((b, i) => {
+  if (!old.length || key(old) !== key(fresh)) el.innerHTML = html;
+  else fresh.forEach((b, i) => {
     const o = old[i];
     if (o.className !== b.className) o.className = b.className;
     o.setAttribute("aria-checked", b.getAttribute("aria-checked"));
     if (o.dataset.tip !== b.dataset.tip) o.dataset.tip = b.dataset.tip || "";
     if (o.innerHTML !== b.innerHTML) o.innerHTML = b.innerHTML;
   });
+  segArrow(el.querySelector(".seg"));
 }
+// A seg control with more than fits scrolls sideways (the Power tab's grids). When that leaves the chosen one out of sight, an arrow at
+// that edge points to it, as the maps' edge arrows do for what's off the map, and a click on the arrow brings it to the middle
+// (as far as the control scrolls). Returns where the control would scroll to for that.
+function segArrow(seg) {
+  const box = seg?.parentNode, on = seg?.querySelector("button.on"); if (!box || box.children.length > 1) return 0;   // (the arrow is drawn on what holds the control alone)
+  const s = seg.getBoundingClientRect(), b = on?.getBoundingClientRect(), mid = b ? b.left + b.width / 2 : s.left;
+  box.classList.toggle("seg-left", s.width > 0 && mid < s.left); box.classList.toggle("seg-right", s.width > 0 && mid > s.right);
+  return seg.scrollLeft + mid - (s.left + s.width / 2);
+}
+document.addEventListener("scroll", e => { if (e.target.classList?.contains("seg")) segArrow(e.target); }, true);
+addEventListener("resize", () => document.querySelectorAll(".seg").forEach(segArrow));
+document.addEventListener("click", e => { if (e.target.matches?.(".seg-left, .seg-right")) { const seg = e.target.firstElementChild; seg.scrollTo({ left: segArrow(seg), behavior: "smooth" }); } });
 
 // Place a dropdown panel under its button, or above it when there isn't room below; the list scrolls if neither fits.
 function placePopover(pop, btn) {
@@ -345,6 +358,9 @@ const icon = (name, cls = "icon") => name ? `<img class="${cls}" src="/img/icons
 const pct = v => v == null || isNaN(v) ? "–" : `${Math.round(v)}%`;
 const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || "var(--accent)"}"></i></span>`;
 
+// a search box's ×: shown while something is typed in it, emptying it on a click (index.html)
+const CLEAR_X = `<button class="x" aria-label="Clear this search" data-tip="Clear this search">×</button>`;
+
 // sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
 //           tip?(row) -> html, hide?(rows) -> bool, filter? }] — title and tip show in the hover popup, over the header
@@ -413,7 +429,7 @@ class DataTable {
       if (!c.filter) continue;
       if (c.filter.text) {
         const inp = document.createElement("input"); inp.className = "f-input"; inp.placeholder = c.filter.placeholder || "search";
-        inp.value = this.fget(c) || ""; th.appendChild(inp);
+        inp.value = this.fget(c) || ""; th.appendChild(inp); th.insertAdjacentHTML("beforeend", CLEAR_X);
         inp.addEventListener("input", () => { this.fset(c, inp.value); this.filtersChanged(); });
         c._input = inp;
       } else {
@@ -649,7 +665,7 @@ class MultiSelect {
   }
   open() {
     this.q = "";
-    this.pop.innerHTML = `<input class="f-input pop-search" placeholder="${esc(this.search)}">${this.modes ? `<div class="pop-mode">${this.modes}
+    this.pop.innerHTML = `<input class="f-input pop-search" placeholder="${esc(this.search)}">${CLEAR_X}${this.modes ? `<div class="pop-mode">${this.modes}
       ${["any", "all"].map(m => `<label><input type="radio" name="pm" value="${m}"${(this.mode() || "any") === m ? " checked" : ""}>${m}</label>`).join("")} selected</div>` : ""}<div class="pop-list"></div>
       <div class="pop-foot"><button data-act="clear">Clear</button><button data-act="done">Done</button></div>`;
     this.pop.classList.add("open");

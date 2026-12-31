@@ -382,6 +382,8 @@ const Power = (() => {
       ...groups.map(g => ({ v: String(g.CircuitGroupID), label: `${g.FuseTriggered ? "⚠ " : ""}${esc(gridName(g))}` }))],
       o => o.v === String(grid().CircuitGroupID)));
     for (const b of $("wGrids").querySelectorAll("button")) b.setAttribute("aria-describedby", "wGridTip");
+    const seg = $("wGrids").querySelector(".seg");   // a selector that's new on screen starts with the chosen grid in the middle, as far as it scrolls
+    if (seg?.offsetParent && !seg.centred) { seg.centred = true; seg.scrollLeft = segArrow(seg); }
     paintGridPickerHover();   // setSeg rewrites classes; keep the map-hover highlight
   }
 
@@ -650,7 +652,7 @@ const Power = (() => {
               <div class="seg-group right"><span id="wRange"></span></div></div>
             <div class="w-pb"><div class="w-graphs"><div id="wChart"></div><div id="wBatt"></div></div><div class="w-battpanel" id="wBattPanel"></div></div></section>
           <section class="card w-gens" id="wGensCard"><div class="card-head"><h2>Generators &amp; switches</h2><span class="hint" id="wUnitCount"></span>
-              <button class="b" id="wUnitClear">Clear filters</button></div>
+              <button class="b clear" id="wUnitClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="wUnits"></div></section>
           <div class="w-row">
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>

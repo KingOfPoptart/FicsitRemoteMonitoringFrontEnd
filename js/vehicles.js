@@ -1000,9 +1000,9 @@ const Vehicles = (() => {
   function init() {
     root.innerHTML = `
       <div class="mt-left"><div class="pgrid"><div class="pcol">
-        <section class="card v-list"><div class="card-head"><h2>Vehicles</h2><span class="hint" id="vCount"></span><button class="b" id="vClear">Clear filters</button></div>
+        <section class="card v-list"><div class="card-head"><h2>Vehicles</h2><span class="hint" id="vCount"></span><button class="b clear" id="vClear">Clear filters</button></div>
           <div class="table-wrap dtw tall" id="vTable"></div></section>
-        <section class="card v-list"><div class="card-head"><h2>Stations</h2><span class="hint" id="sCount"></span><button class="b" id="sClear">Clear filters</button></div>
+        <section class="card v-list"><div class="card-head"><h2>Stations</h2><span class="hint" id="sCount"></span><button class="b clear" id="sClear">Clear filters</button></div>
           <div class="table-wrap dtw tall" id="sTable"></div></section>
       </div></div></div>
       <section class="card map-panel veh-map"><div id="vehMap"></div></section>`;

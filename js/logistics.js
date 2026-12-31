@@ -247,10 +247,10 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       <div class="pgrid">
         <div class="pcol">
           <section class="card lg-nets"><div class="card-head"><h2>${BELT ? "Belt" : "Pipe"} networks</h2><span class="hint" id="${id("Count")}"></span>
-            <button class="b" id="${id("Clear")}">Clear filters</button></div>
+            <button class="b clear" id="${id("Clear")}">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="${id("Nets")}"></div></section>
           <section class="card lg-store"><div class="card-head"><h2>${BELT ? "Storage" : "Fluid buffers"}</h2><span class="hint" id="${id("StCount")}"></span>
-            <button class="b" id="${id("StClear")}">Clear filters</button></div>
+            <button class="b clear" id="${id("StClear")}">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="${id("Store")}"></div></section>
           <div class="lg-row">
             <section class="card lg-tiers"><div class="card-head"><h2>By tier</h2><span class="hint">${BELT ? "pieces" : "pipe pieces"}</span></div><div class="card-body hbars" id="${id("Tiers")}"></div></section>

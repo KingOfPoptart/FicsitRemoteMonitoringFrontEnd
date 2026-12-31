@@ -122,7 +122,7 @@ const SinkTab = (() => {
         <div class="tile"><div class="t-label">Next coupon</div><div class="t-val">${Sink.dur(next)}</div>
           <div class="t-sub">${bar(s.Percent, SINK_COLOR)}${fmtNum(s.PointsToCoupon)} points to go${cost ? ` of ${Sink.k(cost)}` : ""}</div></div>
         <div class="tile"><div class="t-label">Coupons to print</div><div class="t-val">${fmtNum(s.NumCoupon)}</div><div class="t-sub">print them at any AWESOME Sink</div></div>
-        <div class="tile click${sel || selItem ? "" : " on"}" data-act="all" title="Show every sink"><div class="t-label">AWESOME Sinks</div><div class="t-val">${rows.length || "–"}</div>
+        <div class="tile click" data-act="all" title="Show every sink"><div class="t-label">AWESOME Sinks</div><div class="t-val">${rows.length || "–"}</div>
           <div class="t-sub">${rows.length ? `${on} powered${idle ? ` · <span class="warn-text">${idle} with nothing coming in</span>` : ""}` : "tracing belts…"}</div></div>
         <div class="tile"><div class="t-label">Points so far</div><div class="t-val">${Sink.k(s.TotalPoints)}</div>
           <div class="t-sub">DNA: ${dnaAvg ? `${Sink.k(dnaAvg)}/min · ` : ""}${fmtNum(dna?.PointsToCoupon)} to the next coupon</div></div>`;
@@ -205,10 +205,10 @@ const SinkTab = (() => {
         <div class="pcol">
           <section class="card sk-chart"><div class="card-head"><h2>Points per minute</h2><span class="hint" id="skChartHint"></span></div><div id="skChart"></div></section>
           <section class="card sk-items"><div class="card-head"><h2>What's being sunk</h2><span class="hint" id="skItemHint"></span>
-              <button class="b" id="skItemClear">Clear filters</button></div>
+              <button class="b clear" id="skItemClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="skItems"></div><p class="muted small sk-note" id="skNote"></p></section>
           <section class="card sk-sinks"><div class="card-head"><h2>Sinks</h2><span class="hint" id="skSinkCount"></span>
-              <button class="b" id="skSinkClear">Clear filters</button></div>
+              <button class="b clear" id="skSinkClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="skSinks"></div></section>
         </div>
       </div></div>
