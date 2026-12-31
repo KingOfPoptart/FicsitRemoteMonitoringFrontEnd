@@ -81,6 +81,14 @@ func sinkFeeds() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if powerFree(d2["getFactory"], d2["getExtractor"]) {
+		powered := base
+		base = func(s *Obj) sinkOut {
+			o := powered(s)
+			o.On = o.On || s.PowerInfo.circuit() < 0
+			return o
+		}
+	}
 	fac := map[string]*Obj{}
 	for _, ep := range []string{"getFactory", "getExtractor"} {
 		for i := range d2[ep] {

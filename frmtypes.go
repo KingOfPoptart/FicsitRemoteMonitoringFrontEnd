@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // The parts of FRM's answers this server reads itself (the page reads the rest). Decoding into typed structs only
@@ -67,6 +68,7 @@ type Obj struct {
 	RegulatedDemandProd float64
 	ProductionCapacity  float64
 	IsPaused            bool
+	IsProducing         bool
 	FuelInventory       []Amount
 	Supplement          *Amount
 
@@ -96,6 +98,19 @@ type Obj struct {
 	DesignHeadLift *float64
 	MaxHeadLift    *float64
 	HeadLift       *float64
+}
+
+// powerFree: the No Power game rule is on, so buildings work without being wired up. FRM doesn't report the rule, but a
+// machine that runs on no circuit gives it away (not a resource well's extractor: only its pressurizer is ever wired up).
+func powerFree(machines ...[]Obj) bool {
+	for _, l := range machines {
+		for i := range l {
+			if m := &l[i]; m.IsProducing && m.PowerInfo != nil && m.PowerInfo.CircuitID != nil && *m.PowerInfo.CircuitID < 0 && !strings.Contains(m.ClassName, "FrackingExtractor") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (o *Obj) loc(k int) *Vec {

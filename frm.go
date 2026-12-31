@@ -354,6 +354,9 @@ func frm(ep string, maxAge float64) reply {
 		return reply{502, newBody([]byte(`{"error":"FRM not answering, and there is no earlier answer for this yet"}`)), 0}
 	}
 	status, raw, unreachable := fetchFRM(ep)
+	if status == 200 && zeroIDs[ep] != nil {
+		raw = steady(ep, raw)
+	}
 	if status == 200 { // errors aren't cached: once FRM is back, the next call should reach it
 		b := newBody(raw)
 		cacheMu.Lock()
@@ -372,6 +375,52 @@ func frm(ep string, maxAge float64) reply {
 		return reply{200, la.body, la.t}
 	}
 	return reply{status, newBody(raw), 0}
+}
+
+// A running machine's productivity now and then reads 0 for a single tick, and its rates with it. With hundreds of
+// machines a poll in thirty or so has one, which would show as stopped until the next poll (a minute, in /logistics).
+// zeroIDs: by endpoint, the producing machines at 0 in its last answer. One that's there again really is at 0 (just
+// built, say).
+var zeroIDs = map[string]map[string]bool{"getFactory": {}, "getExtractor": {}}
+
+// steady: raw, or what FRM says when asked again, a few ticks later, if a machine in raw has such a 0. Up to twice: by
+// then another machine can have one. Called with the endpoint's lock held.
+func steady(ep string, raw []byte) []byte {
+	for try := 0; ; try++ {
+		zeros, news := zerosIn(raw), false
+		for id := range zeros {
+			news = news || !zeroIDs[ep][id]
+		}
+		zeroIDs[ep] = zeros
+		if !news || try == 2 {
+			return raw
+		}
+		time.Sleep(100 * time.Millisecond)
+		status, again, _ := fetchFRM(ep)
+		if status != 200 {
+			return raw
+		}
+		raw = again
+	}
+}
+
+// zerosIn: the IDs of the machines that are producing, at a rate of 0
+func zerosIn(raw []byte) map[string]bool {
+	var list []struct {
+		ID          string
+		IsProducing bool
+		Production  []Amount `json:"production"`
+	}
+	ids := map[string]bool{}
+	if json.Unmarshal(raw, &list) != nil {
+		return ids
+	}
+	for _, m := range list {
+		if m.IsProducing && len(m.Production) > 0 && m.Production[0].CurrentProd == 0 && m.Production[0].MaxProd > 0 {
+			ids[m.ID] = true
+		}
+	}
+	return ids
 }
 
 func fetchFRM(ep string) (status int, body []byte, unreachable string) {

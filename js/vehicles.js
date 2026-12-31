@@ -662,6 +662,8 @@ const Vehicles = (() => {
     if (ts.status === "fulfilled") truckStations = fixNames(ts.value);
     if (rs.status === "fulfilled") trainStations = fixNames(rs.value);
     if (ds.status === "fulfilled") dronePorts = fixNames(ds.value);
+    // some aren't wired up: that's no trouble if the machines show the No Power rule is on (Pop.powerFree)
+    if (Pop.powerFree || [...truckStations, ...trainStations, ...dronePorts].some(s => s.PowerInfo?.CircuitID === -1)) await Production.snapshot(20).catch(() => {});
     if (vmap) renderLayerButtons();
     for (const listener of stationListeners) listener();
   }

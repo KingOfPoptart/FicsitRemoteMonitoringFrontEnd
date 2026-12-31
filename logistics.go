@@ -767,7 +767,7 @@ type hlPump struct {
 
 // headLiftRuns: pipes / pumps / junctions / buffers: FRM lists; nameOf(id) -> building name or "".
 // ok = false when FRM is too old to say what's at the end of a pipe.
-func headLiftRuns(pipes, pumps, junctions, buffers []Obj, nameOf func(string) string) (runs []*hlRun, outPumps []*hlPump, perPipe map[string]*pipeInfo, ok bool) {
+func headLiftRuns(pipes, pumps, junctions, buffers []Obj, free bool, nameOf func(string) string) (runs []*hlRun, outPumps []*hlPump, perPipe map[string]*pipeInfo, ok bool) {
 	if len(pipes) == 0 || pipes[0].ConnectedType0 == nil {
 		return nil, nil, nil, false
 	}
@@ -873,7 +873,7 @@ func headLiftRuns(pipes, pumps, junctions, buffers []Obj, nameOf func(string) st
 		if out {
 			pumpOut[ps.pump] = ps.pipe
 			var l lift3 // an unpowered pump passes nothing on
-			if pm.PowerInfo.circuit() >= 0 {
+			if free || pm.PowerInfo.circuit() >= 0 {
 				d, m := deref(pm.DesignHeadLift), deref(pm.MaxHeadLift)
 				l = lift3{d, (d + m) / 2, m} // the game's design / max (Mk.1 20 / 22 m, Mk.2 50 / 55 m)
 			}
@@ -1045,7 +1045,7 @@ func headLiftRuns(pipes, pumps, junctions, buffers []Obj, nameOf func(string) st
 		valve := isValve(pm)
 		l := pm.at()
 		pi := pm.PowerInfo
-		on := pi.circuit() >= 0
+		on := free || pi.circuit() >= 0
 		p := &hlPump{ID: pm.ID, Name: pm.Name, X: iround(l.X), Y: iround(l.Y), Z: round(l.Z/100, 1), Valve: valve,
 			Design: pm.DesignHeadLift, Max: pm.MaxHeadLift, MaxFlow: pm.MaxFlow, Limit: pm.FlowLimit, Fluid: pm.Fluid, On: on, Sev: "ok"}
 		if pm.HeadLift != nil {
@@ -1294,7 +1294,7 @@ func computeLogistics() ([]byte, error) {
 			}
 		}
 	}
-	runs, hlPumps, perPipe, ok := headLiftRuns(rawPipes, pumps, junctions, buffers, func(id string) string { return names[id] })
+	runs, hlPumps, perPipe, ok := headLiftRuns(rawPipes, pumps, junctions, buffers, powerFree(fac, ext), func(id string) string { return names[id] })
 	wg.Wait()
 
 	res := logiResult{Belts: belts, Lifts: lifts, Pipes: pipes, Networks: append(bnets, pnets...)}

@@ -298,7 +298,7 @@ const Power = (() => {
   // anything else that uses power
   const noPower = pi => {
     const g = PowerNet.gridOf(pi?.CircuitID) || (PowerNet.grids || []).find(x => x.CircuitGroupID === pi?.CircuitGroupID);
-    return !!(pi?.CircuitID < 0 || pi?.FuseTriggered || g?.FuseTriggered ||
+    return !!((pi?.CircuitID < 0 && !Pop.powerFree) || pi?.FuseTriggered || g?.FuseTriggered ||
       (g && pi.MaxPowerConsumed > 0 && pi.PowerConsumed === 0 && !g.PowerProduction && !g.PowerCapacity));
   };
   const usePop = u => { const pi = u.PowerInfo || {}, off = noPower(pi), on = pi.PowerConsumed > 0.11;
@@ -540,7 +540,7 @@ const Power = (() => {
       title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to select, double-click to go to them, triple-click to zoom"}`,
     })), { color: "var(--consume)", capColor: "var(--track)" });
     const unpowered = usage.filter(u => u.PowerInfo && u.PowerInfo.CircuitID === -1 && /Build_(Constructor|Smelter|Assembler|Foundry|Manufacturer|Refinery|Packager|Blender|HadronCollider|Converter|QuantumEncoder|Miner|WaterPump|OilPump)/.test(u.ClassName || u.ID)).length;
-    $("wUnpowered").textContent = unpowered ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
+    $("wUnpowered").textContent = unpowered && !Pop.powerFree ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
 
     renderUnits(g);
     const pt = (u, extra) => u.location && { id: u.ID || u.id, x: u.location.x, y: u.location.y, z: u.location.z, ...extra };
