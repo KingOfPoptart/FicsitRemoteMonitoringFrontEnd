@@ -13,7 +13,7 @@
 //	/sinks                    each AWESOME Sink and the machines whose belts lead into it (worked out at most once a minute)
 //	/hypertubes               tube networks, entrances (power) and the open ends rides shoot out of (at most every 30 s)
 //	/logistics                every belt, conveyor lift and pipe (tier, production / power) and their networks, plus pipe head
-//	                          lift: pumps and pipe runs higher than their source can push (worked out every 15 s while a page
+//	                          lift: pumps and pipe runs higher than their source can push (worked out every 60 s while a page
 //	                          shows them, every 5 min for a page in the background, else not at all)
 //	/live                     any of the above, pushed over a WebSocket as it changes (see push.go)
 //	/update/status            this version, and whether a newer GitHub release is out (checked every 6 h; see updater.go)

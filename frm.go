@@ -383,8 +383,8 @@ func frm(ep string, maxAge float64) reply {
 // A running machine's productivity now and then reads 0 for a single tick, and its rates with it. With hundreds of
 // machines a poll in thirty or so has one, which would show as stopped until the next poll.
 // zeroIDs: by endpoint, the producing machines at 0 in its last answer. One that's there again really is at 0 (just
-// built, say).
-var zeroIDs = map[string]map[string]bool{"getFactory": {}, "getExtractor": {}}
+// built, say). Each is guarded by its endpoint's lock; the map around them never changes, as both can come in at once.
+var zeroIDs = map[string]*map[string]bool{"getFactory": {}, "getExtractor": {}}
 
 // steady: raw, or what FRM says when asked again, a few ticks later, if a machine in raw has such a 0. Up to twice: by
 // then another machine can have one. Called with the endpoint's lock held.
@@ -392,9 +392,9 @@ func steady(ep string, raw []byte) []byte {
 	for try := 0; ; try++ {
 		zeros, news := zerosIn(raw), false
 		for id := range zeros {
-			news = news || !zeroIDs[ep][id]
+			news = news || !(*zeroIDs[ep])[id]
 		}
-		zeroIDs[ep] = zeros
+		*zeroIDs[ep] = zeros
 		if !news || try == 2 {
 			return raw
 		}

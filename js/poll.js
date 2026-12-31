@@ -18,17 +18,18 @@ let onFetched = () => {};   // called when a poll is done, pushed or fetched: a 
 
 function every(fn, ms, when, lazy = false) {
   // callers fetch once themselves right before starting the timer; a lazy one hasn't, so the first wake runs it
-  const p = { ms, last: lazy ? 0 : Date.now(), h: 0, reads: new Set() };
+  const p = { ms, last: lazy ? 0 : Date.now(), h: 0, busy: 0, reads: new Set() };
   p.wait = () => document.hidden ? Math.max(ms, BACKGROUND_MS) : ms;
   p.on = () => !when || when();
   p.run = () => {
     Live.sync();
     if (!p.on()) return;
-    p.last = Date.now(); p.reads.clear(); reading = p;
-    try { return Promise.resolve(fn()).finally(() => onFetched()); } finally { reading = null; }
+    p.last = Date.now(); p.reads.clear(); reading = p; p.busy++;
+    try { return Promise.resolve(fn()).finally(() => { p.busy--; onFetched(); }); } finally { reading = null; }
   };
   // connected, every change of what it reads is pushed and starts the wait again; the timer is only there to be safe
-  p.arm = (delay = Live.open && p.reads.size ? Math.max(p.wait() * 1.5, 15000) : p.wait()) => { clearTimeout(p.h); p.h = setTimeout(() => { p.arm(); p.run(); }, delay); };
+  // (not connected, one that's still waiting for its last fetch isn't run again: they'd pile up when nothing answers)
+  p.arm = (delay = Live.open && p.reads.size ? Math.max(p.wait() * 1.5, 15000) : p.wait()) => { clearTimeout(p.h); p.h = setTimeout(() => { p.arm(); if (Live.open || !p.busy) p.run(); }, delay); };
   p.stop = () => { clearTimeout(p.h); polls.delete(p); Live.sync(); };
   polls.add(p); p.arm();
   return p;
@@ -75,6 +76,7 @@ const Live = {
     this.now.clear(); this.base.clear();
     for (const w of this.asked.values()) w.done(null);
     this.asked.clear();
+    for (const p of polls) p.arm();   // back to fetching: not after the long wait it had while connected
     setTimeout(() => this.connect(), this.retry); this.retry = Math.min(this.retry * 2, 60000);
   },
   async receive(buf) {

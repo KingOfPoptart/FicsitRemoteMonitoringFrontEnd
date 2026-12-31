@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -406,8 +407,8 @@ func TestMomentaryZero(t *testing.T) {
 	}))
 	defer srv.Close()
 	old := frmURL
-	frmURL, zeroIDs["getFactory"] = srv.URL, map[string]bool{}
-	defer func() { frmURL, zeroIDs["getFactory"] = old, map[string]bool{} }()
+	frmURL, *zeroIDs["getFactory"] = srv.URL, map[string]bool{}
+	defer func() { frmURL, *zeroIDs["getFactory"] = old, map[string]bool{} }()
 	for i, c := range []struct {
 		answers []string
 		want    string
@@ -471,4 +472,24 @@ func TestEverySecond(t *testing.T) {
 	if frm("getPlayer", 0); n != 3 {
 		t.Fatalf("asked %d times, not once for the two waiting for it", n-2)
 	}
+}
+
+// Machines and extractors coming in at the same moment, as they do for a page that shows both (this ended the program).
+func TestAtOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "[]") }))
+	defer srv.Close()
+	old := frmURL
+	frmURL = srv.URL
+	defer func() { frmURL = old; clear(cache); clear(last) }()
+	var wg sync.WaitGroup
+	for _, ep := range []string{"getFactory", "getExtractor"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 2000 {
+				frm(ep, 0)
+			}
+		}()
+	}
+	wg.Wait()
 }
