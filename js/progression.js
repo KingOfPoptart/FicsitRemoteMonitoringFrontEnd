@@ -279,6 +279,13 @@ const Progression = (() => {
       (data.getResourceSink ? `<span class="stat"><b>${data.getResourceSink[0].NumCoupon}</b>coupons</span>` : "");
   }
 
+  function setNodes(list) {
+    ui.node = list;
+    framed = true; map.fitted = true;   // keep the current view even if data arrives after the selection
+    try { localStorage.setItem("pg.ui", JSON.stringify(ui)); } catch {}
+    render();
+  }
+
   function init() {
     // elevator + HUB + research | milestones + exploration on the left, the map on the right (same place on every tab)
     root.innerHTML = `<div class="mt-left">
@@ -331,12 +338,6 @@ const Progression = (() => {
       tap("node " + name, { on: () => ui.node.length === 1 && ui.node[0] === name, clear: () => setNodes([]), frame: () => map.fitEmphasis(),
         pick: () => { if (fromMap && ui.node.includes(name)) return; setNodes([name]); if (fromMap) rowOf(name)?.scrollIntoView({ block: "nearest" }); } });
     }
-    function setNodes(list) {
-      ui.node = list;
-      framed = true; map.fitted = true;   // keep the current view even if data arrives after the selection
-      try { localStorage.setItem("pg.ui", JSON.stringify(ui)); } catch {}
-      render();
-    }
     root.addEventListener("click", selectNode);
     root.addEventListener("contextmenu", e => {
       if (e.ctrlKey && e.button === 0 && e.target.closest("[data-node]")) {
@@ -346,8 +347,13 @@ const Progression = (() => {
     });
   }
 
+  // id: the Space Elevator or the HUB (their layers' keys)
+  const CARDS = { elevator: "pgElevator", hub: "pgHub" };
+  const link = { map: () => map, reset: () => setNodes([]), ready: (f, id) => !id || FactorySrc.loaded,
+    select: id => $(CARDS[id]).closest(".card").scrollIntoView({ block: "nearest" }),
+    target: (f, id) => (map.points[id] || []).map(p => ({ ...p.ip, layer: id })) };
   return {
-    seState, milestoneTiers, collectTip, nodeTip, COLLECTIBLES,   // the shared resource layers on other maps use these
+    link, seState, milestoneTiers, collectTip, nodeTip, COLLECTIBLES,   // the shared resource layers on other maps use these
     show() {
       if (!map) init();
       fast(); slow(); finds(); world();

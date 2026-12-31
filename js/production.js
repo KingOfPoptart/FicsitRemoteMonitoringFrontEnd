@@ -232,11 +232,17 @@ const Production = (() => {
     return `<span style="color:${v > 0 ? "var(--ok)" : "var(--bad)"}">${v > 0 ? "+" : "−"}${fmtRate(Math.abs(v))}</span>`;
   };
 
+  const inMode = it => ui.mode === "all" || (ui.mode === "short" && isShort(it)) || (ui.mode === "fluid" && it.fluid) || (ui.mode === "solid" && !it.fluid);
   function visibleItems() {
     const q = ui.q.trim().toLowerCase();
     return [...items.values()].filter(it =>
-      (ui.mode === "all" || (ui.mode === "short" && it.net < -Math.max(0.01, it.prod * 0.015)) || (ui.mode === "fluid" && it.fluid) || (ui.mode === "solid" && !it.fluid))
+      inMode(it)
       && (!q || it.name.toLowerCase().includes(q)) || it.name === selected);
+  }
+  // what the map shows: the machines the Machines table's filters leave, of the items the Items table's do (the selected ones always)
+  function onMap() {
+    const its = new Set([...items.values()].filter(it => inMode(it) && itemTable.passes(it) || it.name === selected).map(it => it.name));
+    return machineTable.filtered.filter(m => m.loc && (its.size === items.size || m.id === selMachine || [...m.outputs, ...m.inputs].some(x => its.has(x.name))));
   }
   function visibleMachines() {
     const q = ui.q.trim().toLowerCase();
@@ -291,8 +297,8 @@ const Production = (() => {
         `<div class="t-label">Average productivity</div><div class="t-val">${pct(avgEff)}</div><div class="t-sub">${bar(avgEff / 100, "var(--s1)")}across active machines</div>`) +
       tile("mw", "Sort machines by power draw, highest first", `<div class="t-label">Power draw</div><div class="t-val">${fmtNum(mw)} <small>MW</small></div><div class="t-sub">machines and extractors</div>`) +
       tile("short", "Show only items in shortfall", `<div class="t-label">Items in shortfall</div><div class="t-val">${shorts} <small>of ${items.size}</small></div><div class="t-sub">consumed faster than produced</div>`);
-    $("statsProd").innerHTML = `<span class="stat"><b>${machines.length}</b>machines</span><span class="stat" style="color:var(--ok)"><b>${active}</b>working</span>` +
-      `<span class="stat muted"><b>${machines.length - active}</b>stopped</span><span class="stat"><b>${pct(avgEff)}</b>avg productivity</span>`;
+    $("statsProd").innerHTML = `<span class="stat"><b>${machines.length}</b>machines</span><span class="stat" style="color:var(--ok)"${goStat("production", "working")}><b>${active}</b>working</span>` +
+      `<span class="stat muted"${goStat("production", "stopped")}><b>${machines.length - active}</b>stopped</span><span class="stat"><b>${pct(avgEff)}</b>avg productivity</span>`;
   }
 
 
@@ -361,28 +367,28 @@ const Production = (() => {
       ${recipeList(it.name)}`;
   }
 
+  const layerOf = m => GAME_BUILDINGS.includes(m.building) ? "b:" + m.building : "b:Other";   // its layer on the map
   function render() {
     if (!loaded) return;
     renderTiles(); renderChips();
     itemTable.render(visibleItems());
     machineTable.body.classList.toggle("focus", !!selected);
     machineTable.render(visibleMachines());
-    const vm = machineTable.filtered;   // after the column filters: what the map shows
     $("pItemCount").textContent = `${itemTable.shown.length} of ${items.size}`;
     $("pItemClear").disabled = !itemTable.hasFilters();
     $("pClear").disabled = !machineTable.hasFilters();
     $("pMachCount").textContent = `${machineTable.shown.length} of ${machines.length}`;
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
-    for (const m of vm) if (m.loc) {
-      const key = byType.has("b:" + m.building) ? "b:" + m.building : "b:Other";
-      byType.get(key).push({ id: m.id, x: m.loc.x, y: m.loc.y, z: m.loc.z, color: M_STATUS[m.status].color, st: m.status,
+    const vm = onMap();
+    for (const m of vm) {
+      byType.get(layerOf(m)).push({ id: m.id, x: m.loc.x, y: m.loc.y, z: m.loc.z, color: M_STATUS[m.status].color, st: m.status,
         label: `${m.building}${m.recipe ? " · " + m.recipe : ""} · ${M_STATUS[m.status].label}` });
     }
     for (const [key, pts] of byType) map.setPoints(key, pts);
-    // the map follows the search and the Machines table's filters: say so when they hide machines
-    const all = machines.filter(m => m.loc).length, shown = vm.filter(m => m.loc).length;
-    map.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} machines: the search and the Machines table's filters hide the rest <button class="b">Show all</button>` : "",
-      () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); });
+    // the map follows the search and the tables' filters: say so when they hide machines
+    const all = machines.filter(m => m.loc).length, shown = vm.length;
+    map.noteHidden(shown, all, "machines", "the search and the tables'",
+      () => { ui.q = ""; $("pSearch").value = ""; ui.mode = "all"; saveUi(); itemTable.clearFilters(); machineTable.clearFilters(); render(); });
     emphasize();
     renderDetail();
     if (detail() !== histItem) pollHistory();
@@ -585,14 +591,18 @@ const Production = (() => {
     onLeave($("pMachines"), () => map.highlight(null));
   }
 
+  const link = { map: () => map, filter: tileAction, ready: () => loaded,   // (its filters are the tiles')
+    reset() { TILE_ACTS.all.run(); ui.q = ""; $("pSearch").value = ""; itemTable.clearFilters(); machineTable.clearFilters(); },
+    target: () => onMap().map(m => ({ ...worldToImg(m.loc.x, m.loc.y), layer: layerOf(m) })) };
   return {
-    snapshot, isShort, M_STATUS, WORKING, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: byId,   // the Overview map uses the same machine hover
+    link, snapshot, isShort, M_STATUS, WORKING, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: byId,   // the Overview map uses the same machine hover
     show() {
       if (!itemTable) init();
-      poll(); pollHistory();
+      pollHistory();
       timer = timer || every(poll, POLL_MS);
       if (!this.histTimer) { pollExtractors(); this.histTimer = every(() => { pollHistory(); pollExtractors(); }, 15000); }
       if (!recipeTimer) { pollRecipes(); recipeTimer = every(pollRecipes, 300000); }   // unlocks change rarely
+      return poll();
     },
     hide() { stopPoll(timer); stopPoll(this.histTimer); stopPoll(recipeTimer); timer = this.histTimer = recipeTimer = null; },
   };

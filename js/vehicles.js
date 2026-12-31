@@ -37,7 +37,7 @@ const Vehicles = (() => {
   const stationListeners = new Set();
   const motion = new Map();   // id -> {fx,fy,tx,ty,frot,trot,t0}  (image px, canvas angle deg)
   const history = new Map();  // id -> recent world positions [{t,x,y,z}]
-  let hoverId = null, selId = null, pendingSelection = null;   // the vehicle under the mouse · picked
+  let hoverId = null, selId = null;   // the vehicle under the mouse · picked
   let hoverSt = null, selSt = null;   // the same for a station (its ID): one thing is selected at a time, a vehicle or a station
   const layers = new Proxy({}, { get: (_, k) => vmap.isOn(k) });   // map layer toggles (state lives in the shared map)
 
@@ -475,6 +475,7 @@ const Vehicles = (() => {
     link(); sampleFlow(rows);
     table.render(vehicles); stTable.render(rows);
     shownSt = new Set(stTable.filtered.map(r => r.id));
+    vmap?.noteHidden(visible().length + shownSt.size, vehicles.length + rows.length, "vehicles and stations", "the tables'", () => { table.clearFilters(); stTable.clearFilters(); });
     // (how many of them are the selection's, once its filter is taken off: while it's on, they're all the table lists)
     $("vCount").textContent = count(table, vehicles) + (selSt && !table.rel ? ` · ${table.shown.filter(relV).length} stop there` : "");
     $("sCount").textContent = count(stTable, rows) + (selId && !stTable.rel ? ` · ${stTable.shown.filter(relS).length} on its route` : "");
@@ -495,7 +496,6 @@ const Vehicles = (() => {
       onLeave(t.el, () => setHover(null));
       onPick(t.el, ROWS, ({ dataset: d }) => d.st ? pick(d.st, false, true) : pick(d.id));
     }
-    onPick($("statsVeh"), "[data-swaps]", () => { table.setFilter("fuel", table.f.fuel?.includes(SWAP) ? [] : [SWAP]); table.el.scrollTop = 0; });
   }
   // select a vehicle, or a station (null: nothing): its row and marker stand out. A vehicle: what's off its route fades
   function select(id, st = null) {
@@ -526,12 +526,12 @@ const Vehicles = (() => {
     vehicles.forEach(v => counts[v.status]++);
     $("statsVeh").innerHTML =
       `<span class="stat"><b>${vehicles.length}</b>vehicles</span>` +
-      `<span class="stat" style="color:var(--ok)"><b>${counts.moving}</b>moving</span>` +
-      `<span class="stat" style="color:var(--info)"><b>${counts.docking}</b>docking</span>` +
-      (counts.full ? `<span class="stat" style="color:var(--info)"><b>${counts.full}</b>output full</span>` : "") +
-      `<span class="stat muted"><b>${counts.stopped}</b>stopped</span>` +
-      (counts.error ? `<span class="stat" style="color:var(--bad)"><b>${counts.error}</b>${counts.error === 1 ? "error" : "errors"}</span>` : "") +
-      (swaps ? `<span class="stat fuse-cycle" style="color:var(--warn)" data-swaps role="button" data-tip="Vehicles whose route has stations stocked with different fuels: click to list them"><b>⚠ ${swaps}</b>possible fuel ${swaps === 1 ? "swap" : "swaps"}</span>` : "") +
+      `<span class="stat" style="color:var(--ok)"${goStat("vehicles", "moving")}><b>${counts.moving}</b>moving</span>` +
+      `<span class="stat" style="color:var(--info)"${goStat("vehicles", "docking")}><b>${counts.docking}</b>docking</span>` +
+      (counts.full ? `<span class="stat" style="color:var(--info)"${goStat("vehicles", "full")}><b>${counts.full}</b>output full</span>` : "") +
+      `<span class="stat muted"${goStat("vehicles", "stopped")}><b>${counts.stopped}</b>stopped</span>` +
+      (counts.error ? `<span class="stat" style="color:var(--bad)"${goStat("vehicles", "error")}><b>${counts.error}</b>${counts.error === 1 ? "error" : "errors"}</span>` : "") +
+      (swaps ? `<span class="stat" style="color:var(--warn)"${goStat("vehicles", "swap", "Vehicles whose route has stations stocked with different fuels: click to show only these, again to show all")}><b>⚠ ${swaps}</b>possible fuel ${swaps === 1 ? "swap" : "swaps"}</span>` : "") +
       `<span class="stat"><b>${vehicles.filter(v => v.items.length).length}</b>loaded</span>` +
       `<span class="stat"><b>${truckStations.length + trainStations.length + dronePorts.length}</b>stations</span>`;
   }
@@ -561,15 +561,13 @@ const Vehicles = (() => {
       }
 
       const routesSupported = !wheeled.length || wheeled.some(c => Array.isArray(c.Route));
-      const selected = pendingSelection !== null && vehicles.find(v => String(v.id) === pendingSelection);
-      if (selected) { hoverId = null; pendingSelection = null; }
-      banner.style.display = routesSupported && pendingSelection === null ? "none" : "block";
-      banner.textContent = pendingSelection !== null ? "The selected vehicle is not available yet." :
+      const awaited = going?.id && !tabLink.ready("", going.id);   // a link led here, to a vehicle that isn't in the list (yet)
+      banner.style.display = routesSupported && !awaited ? "none" : "block";
+      banner.textContent = awaited ? "The selected vehicle is not available yet." :
         "Route / Next stop for wheeled vehicles need the patched FRM build — this server runs stock FRM, which reports every route as the placeholder \"PathName\". Trains show their timetable either way.";
       setConn(true);
       renderStats(); renderTable(); renderLayerButtons();
       if (!fitted && vehicles.length) { vmap.autoFit(); fitted = true; }
-      if (selected) { select(selected.id); table.reveal(v => v.id === selId); }   // an alert on the Overview led here: as a click on its row would
     } catch (e) {
       setConn(false, e.message);
     }
@@ -1027,18 +1025,24 @@ const Vehicles = (() => {
     if (rs.status === "fulfilled") trainStations = fixNames(rs.value);
     for (const listener of stationListeners) listener();
   }, 3000, () => activeTab === "power" || showsNetwork());
+  const tabLink = { map: () => vmap,
+    reset() { hoverId = null; table.clearFilters(); stTable.clearFilters(); select(null); },
+    filter: f => f === "swap" ? table.toggleFilter("fuel", [SWAP]) : table.toggleFilter("status", [f]),
+    ready: (f, id) => id ? vehicles.some(v => String(v.id) === id) : vehicles.length,
+    select(id) { select(vehicles.find(v => String(v.id) === id).id); table.reveal(v => v.id === selId); },
+    target: (f, id) => (id ? vehicles.filter(v => v.id === selId) : visible()).map(v => ({ ...worldToImg(v.loc.x, v.loc.y), layer: "v:" + v.type })) };
   return {
+    link: tabLink,
     show() {
       if (!vmap) init();
-      banner.hidden = false; poll();
+      banner.hidden = false;
       if (!timer) timer = every(poll, POLL_MS);
+      return poll();
     },
     hide() {
-      pendingSelection = null;
       if (banner) banner.hidden = true;
       stopPoll(timer); timer = null;
     },
-    select(id) { pendingSelection = String(id); },
     get truckStations() { return truckStations; },
     get trainStations() { return trainStations; },
     get dronePorts() { return dronePorts; },

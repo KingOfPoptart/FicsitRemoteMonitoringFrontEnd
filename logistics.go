@@ -191,6 +191,7 @@ type logiSeg struct {
 	W   bool       `json:"w"`
 	N   string     `json:"n"`
 	BN  bool       `json:"bn,omitempty"` // a bottleneck: slower than a piece whose whole load it carries
+	FS  []int      `json:"fs,omitempty"` // … the tiers of such pieces at its end 0 (a belt: before it) and end 1 (after it), 0 = none
 	Mk  float64    `json:"mk,omitempty"` // … or than what the machines before it can make (a pipe: than has to get through it), per minute
 	Tk  float64    `json:"tk,omitempty"` // … or than what the machines after it can take
 	ID  string     `json:"id,omitempty"` // pipes only
@@ -215,6 +216,7 @@ type logiLift struct {
 	W  bool    `json:"w"`
 	N  string  `json:"n"`
 	BN bool    `json:"bn,omitempty"`
+	FS []int   `json:"fs,omitempty"`
 	Mk float64 `json:"mk,omitempty"`
 	Tk float64 `json:"tk,omitempty"`
 }
@@ -513,9 +515,15 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		return false
 	}
-	faster := func(a int, same bool) bool { // is a faster piece reachable from piece end a?
+	faster := func(a int, same bool) (top int) { // the tier of a faster piece reachable from piece end a, 0 = none
 		t := tier(segs[a/2].Name)
-		return walk(a, same, func(b int) bool { return tier(segs[b/2].Name) > t })
+		walk(a, same, func(b int) bool {
+			if u := tier(segs[b/2].Name); u > t {
+				top = u
+			}
+			return top > 0
+		})
+		return top
 	}
 	// A belt is also a bottleneck if it carries less than the machines before it can make (those whose whole output
 	// it gets: no splitter between) or than the ones after it can take (those it alone feeds: no merger between),
@@ -581,7 +589,19 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	for i := range segs {
 		s := &segs[i]
 		n := nets[uf.find(i)]
-		slow := tier(s.Name) < n.top && (faster(2*i, true) || faster(2*i+1, true) || kind == "pipe" && faster(2*i, false) && faster(2*i+1, false))
+		var fs []int
+		if tier(s.Name) < n.top {
+			a, b := faster(2*i, true), faster(2*i+1, true)
+			if kind == "pipe" && a+b == 0 {
+				if a, b = faster(2*i, false), faster(2*i+1, false); a == 0 || b == 0 {
+					a, b = 0, 0
+				}
+			}
+			if a+b > 0 {
+				fs = []int{a, b}
+			}
+		}
+		slow := fs != nil
 		c, ok := caps[tier(s.Name)]
 		var mk, tk float64
 		if ok && kind == "belt" && rates != nil {
@@ -604,7 +624,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			lifts = append(lifts, logiLift{ID: s.ID, T: tier(s.Name), X: iround(at.X), Y: iround(at.Y),
 				H:  round(math.Abs(s.Location1.Z-s.Location0.Z)/100, 1),
 				Up: s.Location1.Z > s.Location0.Z, // items go from end 0 to end 1
-				P:  n.P, W: n.W, N: n.ID, BN: slow, Mk: mk, Tk: tk})
+				P:  n.P, W: n.W, N: n.ID, BN: slow, FS: fs, Mk: mk, Tk: tk})
 			continue
 		}
 		pts := s.SplineData
@@ -615,7 +635,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for j, q := range pts {
 			xy[j] = [2]int64{iround(q.X), iround(q.Y)}
 		}
-		seg := logiSeg{T: tier(s.Name), Pts: xy, P: n.P, W: n.W, N: n.ID, BN: slow, Mk: mk, Tk: tk}
+		seg := logiSeg{T: tier(s.Name), Pts: xy, P: n.P, W: n.W, N: n.ID, BN: slow, FS: fs, Mk: mk, Tk: tk}
 		if kind == "pipe" {
 			seg.ID = s.ID
 		}

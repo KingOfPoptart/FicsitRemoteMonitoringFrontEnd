@@ -319,6 +319,11 @@ function drawLogistics(mv, keep, hi, hover) {
 
 // tooltip for a belt / pipe: the piece itself, then its whole network
 const BELT_IPM = { 1: 60, 2: 120, 3: 270, 4: 480, 5: 780, 6: 1200 }, PIPE_M3 = { 1: 300, 2: 600 };
+// why a piece is a bottleneck: [mk, tk, fs] (see the server), each a line or ""
+const slowWhy = (s, belt) => { const v = x => `${fmtRate(x)}${belt ? "" : " m³"}/min`, R = belt ? BELT_IPM : PIPE_M3, than = `${v(R[s.t])} is slower than`, [a, b] = s.fs || [];
+  return [s.mk ? `${than} the ${v(s.mk)} ${belt ? "the producers before it can produce" : "that has to get through it"}` : "",
+    s.tk ? `${than} the ${v(s.tk)} the consumers after it can consume` : "",
+    a || b ? `${than} ${!belt ? `${v(R[a || b])} ${a && b ? "around" : "next to"}` : a === b ? `${v(R[a])} around` : [a && `${v(R[a])} before`, b && `${v(R[b])} after`].filter(Boolean).join(" and ")} it` : ""]; };
 function netTooltip(n, seg) {
   if (!n) return "";
   const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t, unit = belt ? "items/min" : "m³/min";
@@ -329,10 +334,7 @@ function netTooltip(n, seg) {
                   color: belt ? BELT_COLOR[t] || BELT_COLOR[1] : PIPE_COLOR[t] || PIPE_COLOR[1] }) +
     (run && run.src ? !run.src.on ? Pop.why("bad", "Pump has no power: 0 m head lift")
       : Pop.why(seg.hl === "bad" ? "bad" : "serious", `Too high: piece at ${fmtNum(seg.z, 1)} m, fluid reaches ${fmtNum(run.ceil, 1)} m <small>(−${fmtNum(Math.max(0, seg.z - run.ceil), 1)} m)</small>`) : "") +
-    (seg?.mk ? Pop.why("serious", belt ? `Bottleneck: the producers before it can produce ${fmtRate(seg.mk)} items/min`
-      : `Bottleneck: ${fmtRate(seg.mk)} m³/min has to get through it, from the producers at one side to the consumers at the other`) : "") +
-    (seg?.tk ? Pop.why("serious", `Bottleneck: the consumers after it can consume ${fmtRate(seg.tk)} items/min`) : "") +
-    (seg?.bn && !seg.mk && !seg.tk ? Pop.why("serious", `Bottleneck: it has to carry all that a faster ${belt ? "belt" : "pipe"} does`) : "") +
+    (seg?.bn ? slowWhy(seg, belt).filter(Boolean).map(w => Pop.why("serious", `Bottleneck: ${w}`)).join("") : "") +
     Pop.sec("This piece") + Pop.row("Carries up to", belt ? `${fmtNum(BELT_IPM[t])}${Pop.unit("items/min")}` : `${fmtNum(PIPE_M3[t])}${Pop.unit("m³/min")}`) +
     (lift ? Pop.row("Lifts", `${fmtNum(seg.h, 1)}${Pop.unit("m " + (seg.up ? "up" : "down"))}`) : "") +
     (!belt && seg?.c != null ? (seg.fl ? Pop.item(seg.fl, `${Math.round(seg.c * 100)}%${Pop.unit("full")}`) : Pop.row("Holds", "empty")) +
@@ -391,7 +393,7 @@ function pipeHeadLift(seg) {
     "";
 }
 
-// The power network on any map: MapView({ powerNet: circuits => bool }) adds power lines, poles, wall outlets,
+// The power network on any map: MapView({ powerNet: (circuits, switch?) => bool }) adds power lines, poles, wall outlets,
 // towers, switches and power storage, keeping the ones whose circuit(s) the filter accepts (all, or one grid).
 // FRM gives poles/storage/buildings a circuit ID and switches two; lines have none, so each line takes the circuit
 // of whatever its ends touch. One shared poll every 30 s.
@@ -453,7 +455,7 @@ const PowerNet = {
     const keep = mv.opts.powerNet, pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, z: o.location.z, tab: "power", ...extra };
     for (const k of ["poles", "outlets", "towers"])
       mv.setPoints(k, this.poles.filter(x => x.kind === k && keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: `${x.Name} · ${x.Connections} of ${x.MaxConnections} wires`, tip: () => poleTip(x) })).filter(Boolean));
-    mv.setPoints("switches", this.switches.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, color: x.IsOn ? POWER_COLOR : "#6b7380",
+    mv.setPoints("switches", this.switches.filter(x => keep(x.circuits, x)).map(x => pt(x, { circuits: x.circuits, color: x.IsOn ? POWER_COLOR : "#6b7380",
       label: `${x.SwitchTag || x.Name || "Power Switch"} · ${x.IsOn ? "on" : "off"}${x.Priority >= 0 ? ` · priority ${x.Priority}` : ""}`, tip: () => switchTip(x) })).filter(Boolean));
     mv.setPoints("pstorage", this.storage.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: "Power Storage", tab: null, tip: () => pstorageTip(x) })).filter(Boolean));   // (no row anywhere)
     mv.draw();
@@ -1360,6 +1362,10 @@ class MapView {
     this.layoutLegend();   // the legend sits under the note
     if (!el.dataset.wired) { el.dataset.wired = 1; el.addEventListener("click", e => { if (e.target.closest("button")) this.noteClick?.(); }); }
   }
+  // the map follows the tab's filters: say so when they hide some of what it shows (hides: which ones they are)
+  noteHidden(shown, all, noun, hides, showAll) {
+    this.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} ${noun}: ${hides} filters hide the rest <button class="b">Show all</button>` : "", showAll);
+  }
   resize() {
     const r = this.canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
     if (!r.width) return;
@@ -1430,6 +1436,12 @@ class MapView {
   }
   // a tab's one-time framing once its data has loaded: skipped if the map was opened on a spot from another tab
   autoFit(how = () => this.fit()) { this.readyAt ??= performance.now(); if (!this.handedOver) how(); }
+  // where a link led (goTo): these places, [{ x, y, layer }], with the layers they're on switched on
+  show(at) {
+    const off = this.layers.filter(l => !l.on && at.some(p => p.layer === l.key)).map(l => [l.key, true]);
+    if (off.length) this.setLayers(Object.fromEntries(off));
+    this.handedAt = performance.now(); this.fitBox(at, 60, true);
+  }
   fitWorld(animate = false) { this.fitBox([{ x: 0, y: 0 }, { x: IMG, y: IMG }], 6, animate); }
   // player button (right of Whole map): a click selects a player and a double click follows them, as on their arrow. Each click
   // goes on to the next one — online first, then A-Z — and from the last one to nobody; right-click goes the other way
@@ -1474,14 +1486,15 @@ class MapView {
     if (p.id == null) return;
     const arrow = ARROWS.includes(p.layer), pick = p => {
       this.stopFollow();
-      this.picked = { id: p.id, layer: p.layer };   // (the tab's own selection stays: a player is who, not what)
-      this.playerButton(); this.draw();
+      this.setPicked({ id: p.id, layer: p.layer });   // (the tab's own selection stays: a player is who, not what)
     };
     tap("mark " + p.id, { on: () => this.picked?.id === p.id, clear: () => next ? pick(next) : this.unpick(),
       frame: () => this.locate(p.id, arrow), pick: () => pick(p) });
   }
   // nobody is picked any more, or followed
-  unpick() { this.stopFollow(); if (this.picked) { this.picked = null; this.playerButton(); this.draw(); } }
+  unpick() { this.stopFollow(); if (this.picked) this.setPicked(null); }
+  get picked() { return MapView.picked; }   // the same player on every map
+  setPicked(p) { MapView.picked = p; for (const m of MapView.all) m.playerButton(); this.draw(); }
   // fly to a point; follow: and then stay on it as it moves (its layer is turned on if needed)
   locate(id, follow) {
     const p = this.find(id); if (!p) return;

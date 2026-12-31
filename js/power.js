@@ -228,9 +228,10 @@ const Power = (() => {
     if (!s || name) unitTable.relate(name && unitTable.rows?.some(test) && { test, html: `${icon(name, "icon sm")}<b>${esc(name)}</b>` });
     render();
   }
-  function pick(s, fromMap = false) {
-    tap("power " + JSON.stringify(s), { on: () => same(sel, s), clear: () => select(null),
-      pick: () => { select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
+  let led = false;   // the grid shown is that of a generator or switch clicked on the map (again: back to all grids, as for a pole)
+  function pick(s, fromMap = false, gid = null) {
+    tap("power " + JSON.stringify(s), { on: () => same(sel, s), clear: () => { select(null); if (led) selectGrid("all"); },
+      pick: () => { if (gid != null && String(ui.grid) !== String(gid)) { selectGrid(String(gid)); led = true; } select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
       frame: () => { if (s.kind === "sw") map.locate(s.id); else { preview = null; emphasize(); map.fitEmphasis(); } } });   // a switch itself, not all it feeds
   }
   // a switch, ringed like anything selected, and its two sides
@@ -349,7 +350,7 @@ const Power = (() => {
     const tot = k => groups.reduce((a, x) => a + x[k], 0);
     $("statsPower").innerHTML = `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>MW used</span><span class="stat"><b>${fmtNum(tot("PowerCapacity"))}</b>MW capacity</span>` +
       (groups.length > 1 ? `<span class="stat"><b>${groups.length}</b>grids</span>` : "") +
-      (groups.some(x => x.FuseTriggered) ? `<span class="stat fuse-cycle" style="color:var(--bad)" data-fuse-cycle role="button" title="Click to show the next tripped grid"><b>⚠</b>fuse tripped</span>` : "");
+      (groups.some(x => x.FuseTriggered) ? `<span class="stat" style="color:var(--bad)" data-fuse-cycle role="button" title="Click to show the next tripped grid"><b>⚠</b>fuse tripped</span>` : "");
     $("wFuse").style.display = g.FuseTriggered ? "block" : "none";
     $("wFuse").textContent = `⚠ ${g.all ? groups.filter(x => x.FuseTriggered).map(gridName).join(", ") : gridName(g)}: the fuse has tripped — everything on it is off. Reset it at any power pole or generator (and fix the overload first: consumption ${fmtNum(g.PowerConsumed)} MW vs present capacity ${fmtNum(g.PowerCapacity)} MW).`;
   }
@@ -543,9 +544,6 @@ const Power = (() => {
     $("wUnpowered").textContent = unpowered && !Pop.powerFree ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
 
     renderUnits(g);
-    const pt = (u, extra) => u.location && { id: u.ID || u.id, x: u.location.x, y: u.location.y, z: u.location.z, ...extra };
-    map.setPoints("gens", gens.filter(x => x.raw.location).map(x => pt(x.raw, { circuits: [x.pi?.CircuitID], color: G_STATUS[x.status].color, st: x.status,
-      label: `${x.type} · ${G_STATUS[x.status].label} · ${fmtNum(x.out, 0)} MW`, tip: () => genPop(x.raw) })));
     const made = new Set((machines || []).map(m => m.id));   // what the Production tab has a row for
     map.setPoints("use", usage.filter(u => u.PowerInfo?.MaxPowerConsumed > 0).map(u => {
       const off = noPower(u.PowerInfo);
@@ -630,9 +628,17 @@ const Power = (() => {
     return [...gens.map(x => ({ ...x, kind: "gen", name: x.type, gridG: groups.find(gr => onGrid(x.pi, gr)) })),
             ...switchRows().map(r => ({ ...r, kind: "sw", type: r.priority >= 0 ? "Priority Power Switch" : "Power Switch", status: r.s.IsOn ? "on" : "off", gridG: r.grid }))];
   }
+  const pt = (u, extra) => u.location && { id: u.ID || u.id, x: u.location.x, y: u.location.y, z: u.location.z, ...extra };
+  let hidden = new Set();   // the generators and switches the table's filters hide, of every grid: the map leaves them out too
   function renderUnits(g) {
-    unitTable.render(unitRows().filter(r => g.all || r.gridG === g));
+    const all = unitRows();
+    unitTable.render(all.filter(r => g.all || r.gridG === g));
     unitCount();
+    const was = hidden; hidden = new Set(all.filter(r => !unitTable.passes(r)).map(r => r.id));
+    map.setPoints("gens", gens.filter(x => x.raw.location && !hidden.has(x.id)).map(x => pt(x.raw, { circuits: [x.pi?.CircuitID], color: G_STATUS[x.status].color, st: x.status,
+      label: `${x.type} · ${G_STATUS[x.status].label} · ${fmtNum(x.out, 0)} MW`, tip: () => genPop(x.raw) })));
+    if (was.size !== hidden.size || [...was].some(id => !hidden.has(id))) PowerNet.push(map);   // (its switches)
+    map.noteHidden(all.length - hidden.size, all.length, "generators and switches", "the table's", () => unitTable.clearFilters());
   }
   function unitCount() {
     const shown = unitTable.shown, nGen = shown.filter(r => r.kind === "gen").length, nSw = shown.length - nGen;
@@ -740,16 +746,16 @@ const Power = (() => {
         val: r => r.kind === "gen" ? r.clock : 1000 + shedRank(r.priority),
         cell: r => r.kind === "gen" ? `${pct(r.clock)}${r.shards ? ` <span class="muted sub">◆${r.shards}</span>` : ""}`
                  : r.priority < 0 ? `<span class="muted">–</span>` : `${prioLabel(r.priority)}<br><span class="muted sub">${r.priority === 0 ? "turns off first" : r.priority === 1 ? "turns off last" : "group " + r.priority}</span>` },
-    ], { sortKey: "status", storeKey: "pw.unitSort", empty: "Nothing matches the filters.", onFilter: () => unitCount(),
+    ], { sortKey: "status", storeKey: "pw.unitSort", empty: "Nothing matches the filters.", onFilter: () => { renderUnits(grid()); emphasize(); },
          isSel: r => sel?.id === r.id, rowAttrs: r => `data-${r.kind === "gen" ? "gid" : "sw"}="${esc(r.id)}" class="${sel?.id === r.id ? "sel" : ""}"` });
 
-    const gridIdOf = p => {
-      for (const c of p?.circuits || []) { const g = PowerNet.gridOf(c); if (g) return g.CircuitGroupID; }
-      return null;
+    const gridIdOf = p => {   // (none for a switch between two grids: showing one would fade the other)
+      const ids = new Set((p?.circuits || []).map(c => PowerNet.gridOf(c)?.CircuitGroupID).filter(g => g != null));
+      return ids.size === 1 ? [...ids][0] : null;
     };
     map = new MapView($("wMap"), {
       // the selected grid only: its generators and consumers, and its part of the power network
-      storeKey: "pw.map2", layerMenu: true, world: { on: l => l.group === "Power network" }, layers: [
+      storeKey: "pw.map2", layerMenu: true, world: { on: l => l.group === "Power network" }, powerNet: (circuits, sw) => !hidden.has(sw?.ID), layers: [
         // points and lines not on the selected grid fade (All grids: nothing fades), see fade below
         { key: "gens", group: "Power", label: "Generators", color: "var(--ok)", size: 5, shape: "diamond", legend: "gens" },
         { key: "use", group: "Power", label: "Consumers", color: "#8c94a1", size: 2.5, legend: "consumers", on: true },
@@ -770,8 +776,8 @@ const Power = (() => {
           if (gid != null) pickGrid(String(gid));
           return gid != null;
         }
-        if (p.layer === "gens") pick({ kind: "gen", id: p.id }, true);
-        else if (p.layer === "switches") pick({ kind: "sw", id: p.id }, true);
+        if (p.layer === "gens") pick({ kind: "gen", id: p.id }, true, gridIdOf(p));
+        else if (p.layer === "switches") pick({ kind: "sw", id: p.id }, true, gridIdOf(p));
         else return false;   // a consumer has no row here: nothing is selected (a machine goes to Production, see MapView.click)
         return true;
       },
@@ -807,7 +813,7 @@ const Power = (() => {
 
   function selectGrid(grid) {
     if (String(ui.grid) === String(grid)) return;
-    ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); showGridChip();
+    ui.grid = grid; led = false; saveUi(); render(); renderCharts(); map?.draw(); showGridChip();
   }
   // a grid was clicked, in the list or as a pole on the map: selected like anything else (again: back to all grids), a double click centres the map on it
   function pickGrid(v) {
@@ -823,7 +829,18 @@ const Power = (() => {
     ui.range = range; saveUi(); render(); pollHistory();
   }
 
+  // f: what the generators need seeing to (fuel or water, full waste); id: a grid
+  const STUCK = { fuel: ["nofuel", "lowfuel", "nowater"], waste: ["wastefull"] };
+  const link = { map: () => map, select: selectGrid,
+    reset() { unitTable.clearFilters(); select(null); selectGrid("all"); },
+    filter: f => unitTable.toggleFilter("status", STUCK[f].map(k => G_STATUS[k].label)),
+    ready: (f, id) => loaded && (!id || groups.some(g => String(g.CircuitGroupID) === id)),
+    target(f) {   // those generators, or what's on the grid
+      const at = (f ? ["gens"] : ["gens", "use", "switches"]).flatMap(k => map.points[k] || []).filter(p => inGrid(p.circuits)).map(p => ({ ...p.ip, layer: p.layer }));
+      return f || !at.length ? at : [...at, { ...at[0], layer: "wires" }];
+    } };
   return {
+    link, STUCK,
     genPop,   // the Overview map's generator hover
     genOutput, // calculates the output of a generator (depends on type)
     genStatus, // returns the status of a generator
@@ -831,14 +848,14 @@ const Power = (() => {
     show() {
       if (!chart) init();
       PowerNet.need();   // the switch and pole tables use the shared power network
-      poll(); pollDetail(); pollHistory(); pollSinkValues();
+      pollHistory(); pollSinkValues();
       timer = timer || every(poll, POLL_MS);
       detailTimer = detailTimer || every(pollDetail, DETAIL_MS);
       histTimer = histTimer || every(pollHistory, 5000);
       sinkTimer = sinkTimer || every(pollSinkValues, 300000);
+      return Promise.all([poll(), pollDetail()]);
     },
     hide() { hoverGridId = null; paintGridPickerHover(); hideGridTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },
     gridLabel,
-    selectGrid,
   };
 })();

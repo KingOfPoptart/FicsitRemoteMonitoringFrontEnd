@@ -30,8 +30,8 @@
   /* wrap as one block below the logo/tabs before the live clock is pushed down */
   .stats { display: flex; gap: 18px; flex-wrap: wrap; flex: 0 1 auto; min-width: min-content; font-variant-numeric: tabular-nums; }
   .stat b { font-size: 16px; margin-right: 4px; }
-  .stat.fuse-cycle { cursor: pointer; border-radius: 3px; padding: 2px 4px; margin: -2px -4px; }
-  .stat.fuse-cycle:hover { background: var(--accent-dim); }
+  .stat[role=button] { cursor: pointer; border-radius: 3px; padding: 2px 4px; margin: -2px -4px; }
+  .stat[role=button]:hover { background: var(--accent-dim); }
   .conn-box { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-block: -4px; }
   .hdr-btns { display: flex; gap: 6px; }
   .hdr-btns button[hidden] { display: none; }
@@ -109,6 +109,7 @@
   .f-active, button.b.clear:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
   .f-input:not(:placeholder-shown) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-dim); padding-right: 26px; }   /* something is typed in it: it's filtering */
   .f-multi { text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .f-multi > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .f-multi::after { content: "▾"; color: var(--muted); }
 
   .popover { position: fixed; z-index: 20; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -120,7 +121,7 @@
   .popover .n { margin-left: auto; color: var(--muted); font-size: 12px; }
   .popover input { accent-color: var(--accent); }
   .popover .pop-list { max-height: 300px; overflow-y: auto; }
-  .popover .pop-search { width: 100%; margin: 2px 0 6px; height: 28px; }
+  .popover .pop-search { width: 100%; margin: 4px 0; height: 28px; }
   .popover .pop-group { padding: 8px 8px 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
                         border-top: 1px solid var(--line); margin-top: 4px; }
   .popover .pop-mode { display: flex; align-items: center; gap: 4px; padding: 2px 8px 6px; font-size: 12px; color: var(--muted);
@@ -290,10 +291,13 @@
   /* the × that drops a filter: after a table's selection chip, and after a search box with something typed in it. Orange, as everything
      that's filtering is (a tile that's on, a column's filter, Clear filters when there's something to clear): a filter left on is easy to forget */
   button.x { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--accent); border-radius: 50%; background: var(--accent-dim); color: var(--accent);
-             font: inherit; font-size: 13px; line-height: 1; cursor: pointer; position: relative; }
+             cursor: pointer; position: relative; }
+  /* drawn, not typed: where a font puts its × in the line differs by browser */
+  button.x::before { content: ""; position: absolute; inset: 4px; background: currentColor;
+                     clip-path: polygon(10% 0, 50% 40%, 90% 0, 100% 10%, 60% 50%, 100% 90%, 90% 100%, 50% 60%, 10% 100%, 0 90%, 40% 50%, 0 10%); }
   button.x::after { content: ""; position: absolute; inset: -9px; }   /* a finger's width to tap */
   button.x:hover { background: var(--accent-sel); }
-  .f-input + .x { margin-left: -23px; vertical-align: middle; } .f-input:placeholder-shown + .x { display: none; }
+  .f-input + .x { margin-left: -23px; } .f-input, .f-input + .x { vertical-align: middle; } .f-input:placeholder-shown + .x { display: none; }
   .rel-chip .key { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid; display: inline-block; vertical-align: -1px; margin-right: 4px; }
   .rel-chip .key { margin-left: 6px; } .rel-chip .key.make { border-color: var(--produce); } .rel-chip .key.use { border-color: var(--consume); }
   .f-multi.pick { width: auto; min-width: 150px; max-width: 220px; }
@@ -788,7 +792,7 @@ function showPopAt(html, x, y) {
 //  - anything with data-tip="…" or title="…": its lines, a tile's under its label
 //  - any text shortened with "…" (table cells and headers, bar labels, tiles, phase names): in full
 // The maps have their own richer hover popups, so they're skipped.
-const CLIPPABLE = ".clamp, .rel-name, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
+const CLIPPABLE = ".clamp, .f-multi > span, .rel-name, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
 // what's cut, in full: as it is where it's cut (its icons, a line each), with nothing to drag or click
 const popFull = el => { const c = el.cloneNode(true); for (const x of c.querySelectorAll(".rz, .arrow, button, input")) x.remove(); return `<div class="row pop-full"><div>${c.innerHTML}</div></div>`; };
 let popAt = null;   // where the mouse last moved
@@ -881,11 +885,42 @@ function setConn(ok, msg) {
 // header height, for tabs laid out to fit one screen (CSS var --hdr)
 const setHdr = () => document.documentElement.style.setProperty("--hdr", document.querySelector("header").offsetHeight + "px");
 new ResizeObserver(setHdr).observe(document.querySelector("header"));   // stats can wrap the header
+const tabMods = () => ({ overview: Overview, production: Production, power: Power, belts: BeltsTab, pipes: PipesTab, vehicles: Vehicles, sink: SinkTab, progression: Progression, inventory: InventoryTab });
+// Links into a tab, and the statuses at the top: all of them are [data-go] = the tab, with data-f = one of its filters and data-id = what
+// to select there (see the tab's `link`). A status on its own tab works that filter's control: on, or off again. From another tab the
+// link sets the tab up to show what it's about and nothing else: its filters, search and selection are cleared, the link's own put in
+// place and in view, and the map frames it, switching on the layers it's on (once the tab has its data).
+//   link = { filter(f), reset(), ready(f, id): is the data in?, select(id), map(), target(f, id): [{ x, y, layer }] on the map }
+const goLink = (tab, f, id) => ` data-go="${tab}"${f ? ` data-f="${f}"` : ""}${id != null ? ` data-id="${esc(id)}"` : ""}`;
+const goStat = (tab, f, tip) => `${goLink(tab, f)} role="button" data-tip="${tip || (tab === activeTab ? "Click to show only these, again to show all" : `Click to show them on the ${TABS[tab]} tab`)}"`;
+let going = null, shown;   // the link being followed, until its tab has the data to land on · the open tab's first fetch
+function goTo(tab, f, id) {
+  const to = tabMods()[tab].link, root = $("tab-" + tab);
+  if (tab === activeTab) return to.filter(f);
+  showTab(tab);
+  const go = going = { tab, id }, until = Date.now() + 20000;   // there may be nothing to wait for (no vehicles, a grid that's gone): the map isn't moved long after the click
+  to.reset(); if (f) to.filter(f);
+  for (const el of root.querySelectorAll(".dtw")) el.scrollTop = 0;
+  const land = () => {
+    if (going !== go) return;   // on to somewhere else already
+    const ready = to.ready(f, id);
+    if (!ready && Date.now() < until) return void setTimeout(land, 200);
+    going = null;
+    if (!ready) return;
+    if (id) to.select(id);
+    for (const seg of root.querySelectorAll(".seg")) seg.scrollLeft = segArrow(seg);
+    to.map().show(to.target(f, id));
+  };
+  shown.then(land);
+}
+const newTab = e => e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;   // the browser's own ways to open a link
+onPick(document, "[data-go]", ({ dataset: d }, e) => { if (!newTab(e)) goTo(d.go, d.f, d.id); });
+document.addEventListener("click", e => { if (e.target.closest("a[data-go]") && !newTab(e)) e.preventDefault(); });
 function showTab(tab, back) {   // back: the browser's Back or Forward brought us here
   tab = OLD_TABS[tab] || tab;
   if (!TABS[tab]) tab = "overview";
   MapView.carry(tab);   // the new tab's map keeps the same spot and zoom
-  activeTab = tab;
+  activeTab = tab; going = null;
   try { localStorage.setItem("ft.tab", tab); } catch {}
   // each tab is a step Back can retrace (not the first one shown, nor a hash that had to be put right)
   if (location.hash.slice(1) !== tab) window.history[back || !location.hash ? "replaceState" : "pushState"](null, "", "#" + tab);
@@ -895,9 +930,8 @@ function showTab(tab, back) {   // back: the browser's Back or Forward brought u
   for (const s of document.querySelectorAll(".stats[data-for]")) s.hidden = s.dataset.for !== tab;
   setHdr();
   hideCargoPop();
-  const mods = { overview: Overview, production: Production, power: Power, belts: BeltsTab, pipes: PipesTab, vehicles: Vehicles, sink: SinkTab, progression: Progression, inventory: InventoryTab };
   setExpanded(null);   // leaving a tab closes any full-screen panel
-  for (const [k, m] of Object.entries(mods)) k === tab ? m.show() : m.hide();
+  for (const [k, m] of Object.entries(tabMods())) k === tab ? shown = Promise.resolve(m.show()) : m.hide();
   setHdr();   // again: showing the tab may have filled in its stats, in the same breath (no resize to observe)
   addExpanders();
   Resize.scan();   // drag handles between the panels this tab just built

@@ -68,7 +68,7 @@ const InventoryTab = (() => {
     $("ivDClear").disabled = !dTable.hasFilters();
     $("ivDCount").textContent = `${dTable.shown.length} of ${depot.length}`;
     $("statsInv").innerHTML = !loaded ? "" : `<span class="stat"><b>${online}</b>online</span><span class="stat"><b>${fmtNum(items)}</b>items carried</span>` +
-      `<span class="stat"><b>${fmtNum(depot.length)}</b>in the depot</span>` + (atLimit ? `<span class="stat" style="color:var(--warn)"><b>${atLimit}</b>at the limit</span>` : "");
+      `<span class="stat"><b>${fmtNum(depot.length)}</b>in the depot</span>` + (atLimit ? `<span class="stat" style="color:var(--warn)"${goStat("inventory", "limit")}><b>${atLimit}</b>at the limit</span>` : "");
   }
 
   function init() {
@@ -122,13 +122,15 @@ const InventoryTab = (() => {
     root.addEventListener("click", e => {
       if (e.target.closest("#ivPClear")) { pTable.clearFilters(); return; }
       if (e.target.closest("#ivDClear")) { dTable.clearFilters(); return; }
-      const f = e.target.closest("[data-fill]"); if (f) { const want = f.dataset.fill; dTable.setFilter("fill", ui.fill.length === 1 && ui.fill[0] === want ? [] : [want]); return; }
+      if (e.target.closest("[data-fill]")) return link.filter();
       const tr = e.target.closest("tbody tr[data-item]"); if (tr) pick(tr.dataset.item, tr.closest("#ivPlayers") ? "p" : "d");
     });
     inited = true;
   }
 
+  const link = { filter: () => dTable.toggleFilter("fill", ["At Limit"]) };   // (nothing on another tab leads here)
   return {
+    link,
     show() { if (!inited) init(); render(); load(); if (!timer) timer = every(load, 5000); },
     hide() { stopPoll(timer); timer = null; },
   };

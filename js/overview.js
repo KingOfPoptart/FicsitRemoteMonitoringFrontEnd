@@ -62,43 +62,39 @@ const Overview = (() => {
 
   // ---- what needs attention, worst first -----------------------------------------------------
   function attention() {
-    const out = [], add = (level, text, tab, id) => out.push({
-      level, text, tab,
-      powergrid: tab === "power" ? id : undefined,
-      vehicleId: tab === "vehicles" ? id : undefined,
-    });
+    const out = [], add = (level, text, tab, f, id) => out.push({ level, text, tab, f, id });   // f, id: what it's about there (see goTo)
     if (stale) {   // the game server isn't answering: everything below is from the last state it reported
       const t = new Date(stale.since), today = t.toDateString() === new Date().toDateString();
       add("bad", `Game server is offline (since ${today ? t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : t.toLocaleString()}) — showing the last state it reported`, null);
     }
     for (const g of d.getPower || []) {
       const name = Power.gridLabel(g).replace(/(\bgrid)?$/i, suffix => suffix || " grid");
-      if (g.FuseTriggered) add("bad", `${name} fuse tripped — the grid is off`, "power", g.CircuitGroupID);
+      if (g.FuseTriggered) add("bad", `${name} fuse tripped — the grid is off`, "power", null, g.CircuitGroupID);
       else if (!g.PowerCapacity && g.PowerProduction > 0) continue;   // capacity not reported (no-power-cost world): no overload alarms
-      else if (g.PowerConsumed > g.PowerCapacity) add("bad", `${name} using ${fmtNum(g.PowerConsumed)} MW, more than the ${fmtNum(g.PowerCapacity)} MW present capacity${g.BatteryCapacity ? ` — batteries at ${pct(g.BatteryPercent)}` : ""}`, "power", g.CircuitGroupID);
-      else if (g.PowerConsumed > g.PowerCapacity * 0.9) add("warn", `${name} using ${pct(g.PowerConsumed / g.PowerCapacity * 100)} of present capacity`, "power", g.CircuitGroupID);
-      if (g.PowerMaxConsumed > g.PowerCapacity) add("warn", `${name} max consumption of ${fmtNum(g.PowerMaxConsumed)} MW is over present capacity of ${fmtNum(g.PowerCapacity)} MW — a fuse could trip if everything runs at once`, "power", g.CircuitGroupID);
+      else if (g.PowerConsumed > g.PowerCapacity) add("bad", `${name} using ${fmtNum(g.PowerConsumed)} MW, more than the ${fmtNum(g.PowerCapacity)} MW present capacity${g.BatteryCapacity ? ` — batteries at ${pct(g.BatteryPercent)}` : ""}`, "power", null, g.CircuitGroupID);
+      else if (g.PowerConsumed > g.PowerCapacity * 0.9) add("warn", `${name} using ${pct(g.PowerConsumed / g.PowerCapacity * 100)} of present capacity`, "power", null, g.CircuitGroupID);
+      if (g.PowerMaxConsumed > g.PowerCapacity) add("warn", `${name} max consumption of ${fmtNum(g.PowerMaxConsumed)} MW is over present capacity of ${fmtNum(g.PowerCapacity)} MW — a fuse could trip if everything runs at once`, "power", null, g.CircuitGroupID);
     }
     if (prod) {
       const gens = prod.gens || [];
-      const noFuel = gens.filter(g => ["nofuel", "lowfuel", "nowater"].includes(g.status)).length;
-      if (noFuel) add("warn", `${noFuel} generator${noFuel > 1 ? "s" : ""} without enough fuel or water`, "power");
-      const wasteFull = gens.filter(g => g.status === "wastefull").length;
-      if (wasteFull) add("warn", `${wasteFull} generator${wasteFull > 1 ? "s" : ""} stopped with full waste output`, "power");
+      const noFuel = gens.filter(g => Power.STUCK.fuel.includes(g.status)).length;
+      if (noFuel) add("warn", `${noFuel} generator${noFuel > 1 ? "s" : ""} without enough fuel or water`, "power", "fuel");
+      const wasteFull = gens.filter(g => Power.STUCK.waste.includes(g.status)).length;
+      if (wasteFull) add("warn", `${wasteFull} generator${wasteFull > 1 ? "s" : ""} stopped with full waste output`, "power", "waste");
       const by = s => prod.machines.filter(m => m.status === s).length;
-      if (by("nopower")) add("bad", `${by("nopower")} machines have no power`, "production");
-      if (by("starved")) add("warn", `${by("starved")} machines are starved of input`, "production");
+      if (by("nopower")) add("bad", `${by("nopower")} machines have no power`, "production", "nopower");
+      if (by("starved")) add("warn", `${by("starved")} machines are starved of input`, "production", "starved");
       const shorts = [...prod.items.values()].filter(Production.isShort).sort((a, b) => a.net - b.net);
-      if (shorts.length) add("warn", `Consumed faster than produced: ${shorts.slice(0, 4).map(i => `${i.name} (${fmtRate(i.net)}/min)`).join(", ")}${shorts.length > 4 ? ` +${shorts.length - 4} more` : ""}`, "production");
-      if (by("full")) add("info", `${by("full")} machines are stopped with full output (backed up)`, "production");
+      if (shorts.length) add("warn", `Consumed faster than produced: ${shorts.slice(0, 4).map(i => `${i.name} (${fmtRate(i.net)}/min)`).join(", ")}${shorts.length > 4 ? ` +${shorts.length - 4} more` : ""}`, "production", "short");
+      if (by("full")) add("info", `${by("full")} machines are stopped with full output (backed up)`, "production", "full");
     }
     const hl = Logistics.headlift;
     if (hl) {   // pipes above their head lift: "bad" only when the live readings back it up (fluid stops below them)
       const runs = hl.runs.filter(r => r.sev !== "ok"), pumps = hl.pumps.filter(p => p.sev !== "ok");
       const sure = runs.filter(r => r.sev === "bad" && r.live === "starved"), fluids = [...new Set(runs.map(r => r.fluid).filter(Boolean))];
       // red when a run is past where flow stops, unless nothing has reached it yet (can't tell)
-      if (runs.length) add(runs.some(r => r.sev === "bad" && r.live !== "empty") ? "bad" : "warn", `${runs.length} pipe run${runs.length > 1 ? "s go" : " goes"} higher than ${runs.length > 1 ? "their" : "its"} pump, extractor or buffer can push${fluids.length ? ` (${fluids.slice(0, 3).join(", ")})` : ""}${sure.length ? ` — ${sure.length} already stay${sure.length > 1 ? "" : "s"} empty past that point` : ""}`, "pipes");
-      if (pumps.length) add(pumps.some(p => p.sev === "bad") ? "bad" : "warn", `${pumps.length} pump${pumps.length > 1 ? "s are" : " is"} working past ${pumps.length > 1 ? "their" : "its"} head lift — flow drops${pumps.some(p => p.sev === "bad") ? " or stops" : ""}`, "pipes");
+      if (runs.length) add(runs.some(r => r.sev === "bad" && r.live !== "empty") ? "bad" : "warn", `${runs.length} pipe run${runs.length > 1 ? "s go" : " goes"} higher than ${runs.length > 1 ? "their" : "its"} pump, extractor or buffer can push${fluids.length ? ` (${fluids.slice(0, 3).join(", ")})` : ""}${sure.length ? ` — ${sure.length} already stay${sure.length > 1 ? "" : "s"} empty past that point` : ""}`, "pipes", "hl");
+      if (pumps.length) add(pumps.some(p => p.sev === "bad") ? "bad" : "warn", `${pumps.length} pump${pumps.length > 1 ? "s are" : " is"} working past ${pumps.length > 1 ? "their" : "its"} head lift — flow drops${pumps.some(p => p.sev === "bad") ? " or stops" : ""}`, "pipes", "hl");
     }
     // belts that carry less than their producers can make or their consumers take, and pipes that carry less than has to
     // get through them (a network's worst one; the furthest short first)
@@ -108,28 +104,28 @@ const Overview = (() => {
         short.set(b.n, { pipe, gap: b[k] - cap, text: `${(pipe ? Object.keys(n.prod || {}) : n?.items)?.[0] || "unknown items"} (a ${fmtNum(cap)}/min ${pipe ? "pipe" : "belt"}, ${who} ${fmtRate(b[k])})` }); }
     for (const [pipe, title] of [[false, "Belts too slow for their producers or consumers"], [true, "Pipes too small for their producers and consumers"]]) {
       const worst = [...short.values()].filter(s => s.pipe === pipe).sort((a, b) => b.gap - a.gap);
-      if (worst.length) add("warn", `${title}: ${worst.slice(0, 3).map(s => s.text).join(", ")}${worst.length > 3 ? ` +${worst.length - 3} more` : ""}`, pipe ? "pipes" : "belts");
+      if (worst.length) add("warn", `${title}: ${worst.slice(0, 3).map(s => s.text).join(", ")}${worst.length > 3 ? ` +${worst.length - 3} more` : ""}`, pipe ? "pipes" : "belts", "cap");
     }
     for (const kind of ["belt", "pipe"]) {   // other bottlenecks and unconnected ends, on the Belts and Pipes tabs
       const slow = Logistics.networks.filter(n => n.kind === kind && n.cap && !short.has(n.id)).length;
-      if (slow) add("info", `${slow} ${kind} network${slow > 1 ? "s have" : " has"} a slow ${kind} in a faster line`, kind + "s");
+      if (slow) add("info", `${slow} ${kind} network${slow > 1 ? "s have" : " has"} a ${kind} slower than the ${kind}s around it`, kind + "s", "slow");
       const nets = Logistics.networks.filter(n => n.kind === kind && n.open), ends = nets.reduce((a, n) => a + n.open, 0);
-      if (ends) add("info", `${ends} ${kind} end${ends === 1 ? " isn't" : "s aren't"} connected to anything (${nets.length} network${nets.length > 1 ? "s" : ""})`, kind + "s");
+      if (ends) add("info", `${ends} ${kind} end${ends === 1 ? " isn't" : "s aren't"} connected to anything (${nets.length} network${nets.length > 1 ? "s" : ""})`, kind + "s", "open");
     }
     // each stuck vehicle by name with its problem
     for (const v of veh.filter(v => v.status === "error"))
-      add("bad", `${Vehicles.vehicleName(v)}${v.consist ? ` (${v.consist})` : ""}: ${Vehicles.vehicleProblem(v) || "autopilot error"}`, "vehicles", v.id);
+      add("bad", `${Vehicles.vehicleName(v)}${v.consist ? ` (${v.consist})` : ""}: ${Vehicles.vehicleProblem(v) || "autopilot error"}`, "vehicles", null, v.id);
     const swaps = veh.filter(Vehicles.fuelSwap).length;   // possible, not known: FRM doesn't report the stations' Replace Differing Fuel setting
-    if (swaps) add("warn", `${swaps} vehicle${swaps === 1 ? " stops" : "s stop"} at stations stocked with different fuels — possible fuel swap, which would waste fuel at every stop`, "vehicles");
+    if (swaps) add("warn", `${swaps} vehicle${swaps === 1 ? " stops" : "s stop"} at stations stocked with different fuels — possible fuel swap, which would waste fuel at every stop`, "vehicles", "swap");
     const se = Progression.seState(d.getSpaceElevator?.[0]);
-    if (se?.ready) add("ok", `Space Elevator phase ${se.n} is ready to send`, "progression");
+    if (se?.ready) add("ok", `Space Elevator phase ${se.n} is ready to send`, "progression", null, "elevator");
     const hub = d.getHUBTerminal?.[0];
     const cost = hub?.HasActiveMilestone ? hub.ActiveMilestone.Cost || [] : [];
-    if (cost.length && cost.every(c => c.RemainingCost === 0)) add("ok", `HUB milestone "${hub.ActiveMilestone.Name}" is paid — ready to unlock`, "progression");
-    else if (hub && !hub.HasActiveMilestone) add("info", "No milestone selected in the HUB terminal", "progression");
+    if (cost.length && cost.every(c => c.RemainingCost === 0)) add("ok", `HUB milestone "${hub.ActiveMilestone.Name}" is paid — ready to unlock`, "progression", null, "hub");
+    else if (hub && !hub.HasActiveMilestone) add("info", "No milestone selected in the HUB terminal", "progression", null, "hub");
     const sink = d.getResourceSink?.[0];
     const dark = (sinks || []).filter(s => !s.on).length;
-    if (dark) add("warn", `${dark} AWESOME Sink${dark > 1 ? "s have" : " has"} no power`, "sink");
+    if (dark) add("warn", `${dark} AWESOME Sink${dark > 1 ? "s have" : " has"} no power`, "sink", "nopower");
     if (sink?.NumCoupon >= 10) add("info", `${sink.NumCoupon} FICSIT Coupons to spend in the AWESOME Shop`, "progression");
     const order = { bad: 0, warn: 1, ok: 2, info: 3 };
     return out.sort((a, b) => order[a.level] - order[b.level]);
@@ -146,7 +142,7 @@ const Overview = (() => {
     const items = attention();
     const ICON = { bad: "⛔", warn: "⚠", ok: "✓", info: "ℹ" };
     // no tab: the "server offline" item, which flashes the connection light in the header instead of opening a tab
-    const html = items.length ? items.map(a => a.tab ? `<a class="attn ${a.level}" href="#${a.tab}"${a.powergrid != null ? ` data-powergrid="${esc(a.powergrid)}"` : ""}${a.vehicleId != null ? ` data-vehicle-id="${esc(a.vehicleId)}"` : ""}><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">${a.tab} →</span></a>`
+    const html = items.length ? items.map(a => a.tab ? `<a class="attn ${a.level}" href="#${a.tab}"${goLink(a.tab, a.f, a.id)}><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">${a.tab} →</span></a>`
         : `<a class="attn ${a.level}" href="#" data-flash-dot title="Show the connection light"><span class="ai">${ICON[a.level]}</span><span>${esc(a.text)}</span><span class="go">status ↗</span></a>`).join("")
       : `<p class="muted">All good — nothing needs attention.</p>`;
     if ($("ovAttn").dataset.html !== html) { $("ovAttn").innerHTML = html; $("ovAttn").dataset.html = html; }   // only when it changes: rebuilding it swallowed clicks
@@ -224,9 +220,9 @@ const Overview = (() => {
     }
 
     renderLogistics();
-    $("statsOv").innerHTML = (gs.length ? `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>/ ${fmtNum(tot("PowerCapacity"))} MW</span>` : "") +
-      (prod ? `<span class="stat"><b>${prod.machines.filter(m => Production.WORKING.includes(m.status)).length}</b>machines working</span>` : "") +
-      `<span class="stat"><b>${veh.length}</b>vehicles</span>`;
+    $("statsOv").innerHTML = (gs.length ? `<span class="stat"${goStat("power", "", "Click to show every grid on the Power tab")}><b>${fmtNum(tot("PowerConsumed"))}</b>/ ${fmtNum(tot("PowerCapacity"))} MW</span>` : "") +
+      (prod ? `<span class="stat"${goStat("production", "working")}><b>${prod.machines.filter(m => Production.WORKING.includes(m.status)).length}</b>machines working</span>` : "") +
+      `<span class="stat"${goStat("vehicles")}><b>${veh.length}</b>vehicles</span>`;
   }
 
   function init() {
@@ -249,13 +245,6 @@ const Overview = (() => {
         </div>
       </div>
       <section class="card map-panel ov-world"><div id="ovMap"></div></section>`;
-    root.addEventListener("click", e => {
-      const pg = e.target.closest("a[data-powergrid]");
-      if (pg) Power.selectGrid(pg.dataset.powergrid);
-      const link = e.target.closest("a[data-vehicle-id]");
-      if (!link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-      Vehicles.select(link.dataset.vehicleId);
-    });
     chart = new LineChart($("ovChart"), { height: 140, unit: "MW", fill: true });
     map = new MapView($("ovMap"), {
       // the whole world: every kind of thing is in the Layers menu; on to start with: the factory, transport, the power
