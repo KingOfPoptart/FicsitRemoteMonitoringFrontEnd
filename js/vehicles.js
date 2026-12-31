@@ -878,12 +878,11 @@ const Vehicles = (() => {
   // what's linked to the selection (strong: the vehicle is selected; faint: only hovered). The hovered or selected station
   // is drawn the same way, with its name alone (its ring is draw()'s)
   function drawStopHighlight(st, color, tag, isNext, strong) {
-    const p = toScreen(worldToImg(st.location.x, st.location.y));
+    const p = toScreen(worldToImg(st.location.x, st.location.y)), text = st.Name + (tag ? ` · ${tag}${isNext ? " → next" : ""}` : "");
     if (vmap.pointsAt(st.location)) vmap.ring(p, 13);
-    if (tag != null) vmap.ring(p, 13, null, strong, "var(--s1)");
+    if (tag != null) vmap.ring(p, 13, null, strong, "var(--s1)", text);   // (named, for its arrow on the edge)
     ctx.fillStyle = color; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.rect(p.x - 6, p.y - 6, 12, 12); ctx.fill(); ctx.stroke();
-    const text = st.Name + (tag ? ` · ${tag}${isNext ? " → next" : ""}` : "");
     ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
     // below-right of the station, so it never collides with the focused vehicle's label (drawn above-right)
     const w = ctx.measureText(text).width, ly = p.y + 6;
@@ -983,7 +982,7 @@ const Vehicles = (() => {
       const m = motion.get(v.id); if (!m) continue;
       const c = interp(m, now), p = toScreen(c), isF = rank(v) > 0, stops = stopsAt(v, selSt) || stopsAt(v, hoverSt);
       if (isF || vmap.following?.id === v.id) vmap.ring(p, 15, v.id, v.id === selId, null, vehicleName(v));   // only hovered: faint; selected: strong; followed: dashed
-      else if (stops) vmap.ring(p, 15, null, stopsAt(v, selSt), "var(--s1)");   // it stops at the selected (or, faint, the hovered) station: as big as those
+      else if (stops) vmap.ring(p, 15, null, stopsAt(v, selSt), "var(--s1)", vehicleName(v));   // it stops at the selected (or, faint, the hovered) station: as big as those
       drawMarker(v, p, c.rot, isF || stops);
       if (isF) {
         const cg = cargoText(v);

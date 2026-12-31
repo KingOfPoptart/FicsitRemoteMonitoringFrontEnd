@@ -1529,57 +1529,79 @@ class MapView {
     ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.lineWidth = 2.5; ctx.globalAlpha = sel || fol ? 1 : 0.5; ctx.beginPath();
     for (let i = 0; i < n; i++) { ctx.moveTo(s.x + rad * Math.cos(i * a), s.y + rad * Math.sin(i * a)); ctx.arc(s.x, s.y, rad, i * a, (i + (fol ? 0.6 : 1)) * a); }
     ctx.stroke(); ctx.globalAlpha = 1;
-    // for the arrows on the edge (not what's followed: it's in the middle). What's ringed in a colour of its own goes with the
-    // selection, so it counts by itself only while it's the one hovered, or (own) when it's all there is: see edges
-    const own = ctx.strokeStyle !== "#fa9549";
+    // for the arrows on the edge (not what's followed: it's in the middle): one for every ring, in its colour. What's ringed in a
+    // colour of its own goes with the selection, so the one of them that's hovered has the hovered arrow too
+    const c = ctx.strokeStyle, own = c !== "#fa9549";
     if (fol) return;
-    if (!own || id != null && id === this.hoverId) this.rung.push({ x: s.x, y: s.y, sel: own ? false : id != null && this.picked?.id === id ? 2 : !!sel, label });
-    if (own) this.rung.push({ x: s.x, y: s.y, sel: !!sel, own, label });
+    if (own && id != null && id === this.hoverId) this.rung.push({ x: s.x, y: s.y, sel: false, color: "#fa9549", label });
+    this.rung.push({ x: s.x, y: s.y, sel: !own && id != null && this.picked?.id === id ? 2 : !!sel, color: c, label });
   }
-  // What's hovered or selected but out of view: an arrow on the edge of the map points to where it is (the nearest of it, if
-  // it's several things) with its name beside it, faint or strong like its ring. None while any of it is in view. A click on
-  // the selection's arrow goes there. A selection that's only things ringed in their own colours (an item's machines, a
-  // switch's two sides) is those; next to something ringed orange they only go with it
+  // What's ringed but out of view: an arrow on the edge of the map points to where it is, with its name beside it, in the colour
+  // of its ring and faint or strong like it. Several things: an arrow each, those of a colour that lie the same way sharing one
+  // (it points at the nearest and says how many they are), so that a crowd is six arrows at most. A click on a strong one goes there
   edges(r) {
     const ctx = this.ctx, cx = r.width / 2, cy = r.height / 2, m = 2, v = this.view;   // m: its tip is right at the edge
-    this.aims = [];
-    for (const sel of [false, true, 2]) {   // hovered, selected, and the player who's picked
-      const all = this.rung.filter(o => o.sel === sel), t = all.some(o => !o.own) ? all.filter(o => !o.own) : all, d = o => Math.hypot(o.x - cx, o.y - cy);
-      if (!t.length || t.some(o => o.x >= 0 && o.y >= 0 && o.x <= r.width && o.y <= r.height)) continue;
-      const o = t.reduce((a, b) => d(a) <= d(b) ? a : b), dx = o.x - cx, dy = o.y - cy;
-      const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), side = (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9);
-      let x = cx + dx * k, y = cy + dy * k;
-      // behind the note or the legend it can't be seen or clicked: under the note then, and next to the legend on whichever side is nearer and has room
-      const lg = this.covered(r), gap = 14;
-      y = Math.max(y, lg.top && lg.top + 2);
-      if (x < lg.x + gap && y < lg.y + gap) {
-        const right = lg.x + gap - x, below = lg.y + gap - y, fitsR = lg.x + 40 < r.width, fitsB = lg.y + 40 < r.height;
-        if (fitsR && (right <= below || !fitsB)) x += right; else if (fitsB) y += below;
+    const d = o => Math.hypot(o.x - cx, o.y - cy), turn = (a, b) => Math.abs((a - b + 540) % 360 - 180), lg = this.covered(r), gap = 14;
+    const groups = new Map();   // strength and colour -> what's out of view, the nearest first
+    for (const o of this.rung) if (o.x < 0 || o.y < 0 || o.x > r.width || o.y > r.height) { const k = o.sel + o.color; groups.get(k)?.push(o) || groups.set(k, [o]); }
+    // the selection's first, then what goes with it, the picked player's, and what's only hovered: each beside those before it
+    const rank = g => (g[0].sel ? 0 : 4) + (g[0].sel === 2 ? 2 : g[0].color !== "#fa9549");
+    const arrows = [], tags = []; this.aims = [];
+    for (const g of [...groups.values()].sort((a, b) => rank(a) - rank(b))) {
+      for (const o of g) o.th = Math.atan2(o.y - cy, o.x - cx) * 180 / Math.PI;
+      g.sort((a, b) => d(a) - d(b));
+      let bunch;
+      for (let a = 5; ; a *= 2) {   // (5°: on top of each other. Wider until they're few)
+        bunch = []; for (const o of g) { const c = bunch.find(c => turn(c.o.th, o.th) < a); if (c) c.n++; else bunch.push({ o, n: 1 }); }
+        if (bunch.length <= 6) break;
       }
-      // the player's on top of the selection's: beside it, along the edge towards the middle
-      // (the other way if that's behind the legend)
-      const by = sel === 2 && this.aims.find(a => Math.hypot(a.tx - x, a.ty - y) < 26);
-      if (by && side) y = by.ty + (by.ty < cy || x < lg.x + gap && by.ty - 26 < lg.y + gap ? 26 : -26);
-      else if (by) x = by.tx + (by.tx < cx || y < lg.y + gap && by.tx - 26 < lg.x + gap ? 26 : -26);
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx)); ctx.globalAlpha = sel ? 1 : 0.5;
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-21, -10); ctx.lineTo(-16, 0); ctx.lineTo(-21, 10); ctx.closePath();
-      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke(); ctx.fillStyle = "#fa9549"; ctx.fill(); ctx.restore();
-      if (o.label) this.tag(o.label, w => side ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
-        : [Math.max(y - Math.sign(dy) * 38 < lg.y + gap ? lg.x + 4 : 4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * (by ? 62 : 38)], sel);
-      if (sel) this.aims.push({ tx: x, ty: y, x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y }, frame: sel === 2 && (() => this.locate(this.picked?.id, true)) });
+      for (const { o, n } of bunch) {
+        const dx = o.x - cx, dy = o.y - cy, sel = o.sel;
+        const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), side = (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9);
+        let x = cx + dx * k, y = cy + dy * k;
+        // behind the note or the legend it can't be seen or clicked: under the note then, and next to the legend on whichever side is nearer and has room
+        y = Math.max(y, lg.top && lg.top + 2);
+        if (x < lg.x + gap && y < lg.y + gap) {
+          const right = lg.x + gap - x, below = lg.y + gap - y, fitsR = lg.x + 40 < r.width, fitsB = lg.y + 40 < r.height;
+          if (fitsR && (right <= below || !fitsB)) x += right; else if (fitsB) y += below;
+        }
+        // on top of another: the same thing's (the hovered one of the selection) isn't drawn; else beside it, along the edge
+        // towards the middle (the other way if that's behind the legend)
+        let by, moved = false, same = false;
+        for (let i = 0; i < 4 && (by = arrows.find(a => Math.hypot(a.tx - x, a.ty - y) < 26)); i++) {
+          if (by.o.x === o.x && by.o.y === o.y) { same = true; break; }
+          moved = true;
+          if (side) y = by.ty + (by.ty < cy || x < lg.x + gap && by.ty - 26 < lg.y + gap ? 26 : -26);
+          else x = by.tx + (by.tx < cx || y < lg.y + gap && by.tx - 26 < lg.x + gap ? 26 : -26);
+        }
+        if (same) continue;
+        arrows.push({ o, n, tx: x, ty: y, dx, dy, side, moved });
+        if (sel) this.aims.push({ tx: x, ty: y, x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y }, frame: sel === 2 && (() => this.locate(this.picked?.id, true)) });
+      }
     }
+    for (const { o, n, tx: x, ty: y, dx, dy, side, moved } of arrows.reverse()) {   // (the selection's on top)
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx)); ctx.globalAlpha = o.sel ? 1 : 0.5;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-21, -10); ctx.lineTo(-16, 0); ctx.lineTo(-21, 10); ctx.closePath();
+      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke(); ctx.fillStyle = o.color; ctx.fill(); ctx.restore();
+      if (n > 1 || o.label) tags.push([n > 1 ? "×" + n : o.label, w => side ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
+        : [Math.max(y - Math.sign(dy) * 38 < lg.y + gap ? lg.x + 4 : 4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * (moved ? 62 : 38)], o.sel, o.color]);
+    }
+    const put = [];   // names don't cover each other: the selection's first
+    for (const t of tags.reverse()) this.tag(...t, b => !put.some(q => b.x < q.x + q.w && q.x < b.x + b.w && b.y < q.y + q.h && q.y < b.y + b.h) && put.push(b));
   }
   // what lies over the map (canvas px): the note, all along the top down to `top`, and the legend, the top-left corner out to x, y
   covered(r) {
     const n = this.canvas.parentElement.querySelector(".mv-note").getBoundingClientRect(), b = this.lgEl.getBoundingClientRect();   // (no size when hidden)
     return { top: n.height ? n.bottom - r.top : 0, x: b.height ? b.right - r.left : -99, y: b.height ? b.bottom - r.top : -99 };
   }
-  // a name in a box: next to a hovered marker, or to an arrow on the edge. at(its width) -> [left, middle]
-  tag(text, at, strong) {
+  // a name in a box, edged in the colour of its ring: next to a hovered marker, or to an arrow on the edge. at(its width) -> [left, middle];
+  // room(its box): false to leave it out
+  tag(text, at, strong, color, room) {
     const ctx = this.ctx; ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
     const w = ctx.measureText(text).width, [x, y] = at(w + 12);
+    if (room && !room({ x, y: y - 10, w: w + 12, h: 20 })) return;
     ctx.fillStyle = "rgba(13,16,19,.92)"; ctx.fillRect(x, y - 10, w + 12, 20);
-    ctx.strokeStyle = strong ? "#fa9549" : "rgba(250,149,73,.6)"; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - 9.5, w + 11, 19);
+    ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.globalAlpha = strong ? 1 : 0.6; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - 9.5, w + 11, 19); ctx.globalAlpha = 1;
     ctx.fillStyle = "#fff"; ctx.fillText(text, x + 6, y);
   }
   // the point of a belt or pipe network's lines nearest the middle of the view: it stands for the network there, as a ring does for a marker
@@ -1675,7 +1697,7 @@ class MapView {
     for (const [p, s, l, rad] of emph) { ring(p, s, rad); this.mark(p, s, l, rad, 1); }   // above the rest
     for (const [p, s, l, rad] of marked) {   // hovered: on top, with its label
       ring(p, s, rad); this.mark(p, s, l, rad, 1);
-      if (p.label) this.tag(p.label, () => [s.x + rad + 10, s.y], isSel(p));
+      if (p.label) this.tag(p.label, () => [s.x + rad + 10, s.y], isSel(p), this.emphasis?.get(p.id));
     }
     const placed = [];   // name labels already drawn this frame (they stack instead of overlapping)
     for (const [p, s, l, rad] of top) {   // e.g. players: above everything, full strength, name always shown
@@ -1701,7 +1723,7 @@ class MapView {
     if (goal) for (const [p, s, l, rad] of top) if (l.key === "players" && !p.offline && p.id !== goal.id) this.drawWay(r, s, rad, wayTo(p, goal), placed);
     // a network that's selected or hovered counts as ringed (not the networks of a selected storage or pump: that's what is selected)
     if (this.opts.logistics) for (const [id, sel] of [...[].concat(this.opts.highlight?.() ?? []).map(id => [id, true]), [this.hoverNet, false]]) {
-      const s = id != null && this.netSpot(id, r); if (s) this.rung.push({ ...s, sel, label: Logistics.byId?.get(id)?.kind === "pipe" ? "Pipe network" : "Belt network" });
+      const s = id != null && this.netSpot(id, r); if (s) this.rung.push({ ...s, sel, color: "#fa9549", label: Logistics.byId?.get(id)?.kind === "pipe" ? "Pipe network" : "Belt network" });
     }
     this.drawCoords(r);
     this.edges(r);

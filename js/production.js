@@ -206,8 +206,8 @@ const Production = (() => {
       const zeros = h.t.map(() => 0);
       chart.unit = unitOf(item);
       chart.update({ t: h.t, interval: h.interval, series: [
-        { key: "p", name: "Produced", color: "var(--s1)", values: it ? it.p : zeros },
-        { key: "c", name: "Consumed", color: "var(--s2)", values: it ? it.c : zeros },
+        { key: "p", name: "Produced", color: "var(--produce)", values: it ? it.p : zeros },
+        { key: "c", name: "Consumed", color: "var(--consume)", values: it ? it.c : zeros },
       ] });
     } catch { /* keep the last chart */ }
   }
@@ -390,7 +390,7 @@ const Production = (() => {
   // and, faintly, those of the item under the mouse in the Items table
   let preview = "";
   function emphasize() {
-    const rings = item => new Map(machineTable.filtered.filter(m => relation(m, item)).map(m => [m.id, relation(m, item) === "make" ? "var(--s1)" : "var(--s2)"]));
+    const rings = item => new Map(machineTable.filtered.filter(m => relation(m, item)).map(m => [m.id, relation(m, item) === "make" ? "var(--produce)" : "var(--consume)"]));
     map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]]) : selected && rings(selected), preview && preview !== selected && rings(preview));
   }
   const byId = id => machines.find(m => m.id === id);

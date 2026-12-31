@@ -14,6 +14,9 @@
     --serious: #ec835a; --track: #2f3540;
     /* chart series (categorical slots 1-4, dark steps validated against --panel for CVD separation) */
     --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    /* what produces and what consumes, wherever the two are told apart: charts, bars, rows, rings and arrows on the maps.
+       Neither is orange: that's what is selected */
+    --produce: var(--s1); --consume: var(--s3);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -267,8 +270,8 @@
   .g-world #pgNodeFilter:not(:has(.b))::after, .g-world #pgNodeFilter b::after { content: ""; display: block; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
   /* rows related to the clicked item: blue edge = makes it, orange = uses it */
-  table.dt tr.rel td:first-child, table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }   /* rel: linked to the selected row */
-  table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--s2); }
+  table.dt tr.rel td:first-child, table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--produce); }   /* rel: linked to the selected row */
+  table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--consume); }
   /* a table's selection filter, in its card's head: the icon and name of what its rows go with, and an × to drop it (see
      DataTable.relate). It has the room that's left on the line, cut with "…": the head never grows a line for it */
   .card-head .rel-chip { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; }
@@ -280,7 +283,7 @@
   .rel-chip .x::after { content: ""; position: absolute; inset: -9px; }   /* a finger's width to tap */
   .rel-chip .x:hover { color: var(--accent); border-color: var(--accent); }
   .rel-chip .key { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid; display: inline-block; vertical-align: -1px; margin-right: 4px; }
-  .rel-chip .key { margin-left: 6px; } .rel-chip .key.make { border-color: var(--s1); } .rel-chip .key.use { border-color: var(--s2); }
+  .rel-chip .key { margin-left: 6px; } .rel-chip .key.make { border-color: var(--produce); } .rel-chip .key.use { border-color: var(--consume); }
   .f-multi.pick { width: auto; min-width: 150px; max-width: 220px; }
   .popover label .icon.sm { margin: -2px 0; }
   table.dt .io { white-space: nowrap; line-height: 1.5; }

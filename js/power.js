@@ -169,7 +169,7 @@ const Power = (() => {
   // Each switch joins two circuits. Its sides are what each circuit can reach through the OTHER switches that are on
   // (so a switch that's off still shows what it would connect). The side with generators is where power comes from;
   // the other side is what the switch controls. Priority switches: 0 = "Undefined" (shed first), then 8 … 1.
-  const SIDE_COLOR = { feed: "#5fa8ef", ctrl: "#fa9549" };   // ring colours on the map: supply side blue, controlled orange
+  const SIDE_COLOR = { feed: "var(--produce)", ctrl: "var(--consume)" };   // ring colours on the map: the supply side as what produces, the controlled side as what consumes
   const prioLabel = p => p < 0 ? "–" : p === 0 ? "Undefined" : String(p);
   const shedRank = p => p < 0 ? 99 : p === 0 ? 0 : 9 - p;   // order a short grid turns priority switches off in
   function sideOf(start, skip) {
@@ -233,7 +233,7 @@ const Power = (() => {
       pick: () => { select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
       frame: () => { if (s.kind === "sw") map.locate(s.id); else { preview = null; emphasize(); map.fitEmphasis(); } } });   // a switch itself, not all it feeds
   }
-  // a switch: the supply side blue and the controlled side orange
+  // a switch, ringed like anything selected, and its two sides
   function sides(row) {
     const em = new Map();
     if (!row) return em;
@@ -241,7 +241,7 @@ const Power = (() => {
       if (p.circuits.some(c => row.ctrl.circuits.has(c))) em.set(p.id, SIDE_COLOR.ctrl);
       else if (p.circuits.some(c => row.feed.circuits.has(c))) em.set(p.id, SIDE_COLOR.feed);
     }
-    em.set(row.id, "#ffffff");
+    em.set(row.id, "#fa9549");
     return em;
   }
   // a Grid layout chip: the matching buildings, or poles, on its circuit
@@ -516,7 +516,7 @@ const Power = (() => {
       label: `<span class="with-icon">${icon(t.type, "icon sm")}<span>${esc(t.type)}<br><span class="muted sub">${t.on} of ${t.n} running${[...t.fuels].map(([f, r]) => ` · ${fmtRate(r)} ${esc(f)}/min`).join("")}</span></span></span>`,
       value: t.out, cap: t.cap, text: `<b>${fmtNum(t.out)}</b> <span class="muted">/ ${fmtNum(t.cap)} MW</span>`,
       title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity · click to select, double-click to go to them, triple-click to zoom`,
-    })), { color: "var(--s1)", capColor: "var(--track)" });
+    })), { color: "var(--produce)", capColor: "var(--track)" });
 
     // consumption by building type (top 10 and Hoverpacks, rest folded into Other)
     const byB = new Map();
@@ -536,7 +536,7 @@ const Power = (() => {
       label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.players?.length ? b.players.map(esc).join(", ") : `${b.n} building${b.n === 1 ? "" : "s"}`}</span></span></span>`,
       value: b.cur, cap: b.max, text: `<b>${fmtNum(b.cur, b.cur < 10 ? 1 : 0)}</b> <span class="muted">/ ${fmtNum(b.max, b.max < 10 ? 1 : 0)} MW</span>`,
       title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to select, double-click to go to them, triple-click to zoom"}`,
-    })), { color: "var(--s2)", capColor: "var(--track)" });
+    })), { color: "var(--consume)", capColor: "var(--track)" });
     const unpowered = usage.filter(u => u.PowerInfo && u.PowerInfo.CircuitID === -1 && /Build_(Constructor|Smelter|Assembler|Foundry|Manufacturer|Refinery|Packager|Blender|HadronCollider|Converter|QuantumEncoder|Miner|WaterPump|OilPump)/.test(u.ClassName || u.ID)).length;
     $("wUnpowered").textContent = unpowered ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
 
