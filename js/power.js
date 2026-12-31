@@ -836,7 +836,7 @@ const Power = (() => {
     filter: f => unitTable.toggleFilter("status", STUCK[f].map(k => G_STATUS[k].label)),
     ready: (f, id) => loaded && (!id || groups.some(g => String(g.CircuitGroupID) === id)),
     target(f) {   // those generators, or what's on the grid
-      const at = (f ? ["gens"] : ["gens", "use", "switches"]).flatMap(k => map.points[k] || []).filter(p => inGrid(p.circuits)).map(p => ({ ...p.ip, layer: p.layer }));
+      const at = (f ? ["gens"] : ["gens", "use", "switches"]).flatMap(k => map.points[k] || []).filter(p => grid().all || inGrid(p.circuits)).map(p => ({ ...p.ip, layer: p.layer }));
       return f || !at.length ? at : [...at, { ...at[0], layer: "wires" }];
     } };
   return {
