@@ -491,8 +491,11 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		meet[joint.find(a)] = append(meet[joint.find(a)], a)
 	}
 	// walk: the piece ends reached from piece end a (while the load stays the same), each one's far end, until visit says stop
+	// (seen: the walk that last reached each piece, so the many walks share one list. A visit never starts another walk)
+	seen, walks, todo := make([]int, len(segs)), 0, []int{}
 	walk := func(a int, same bool, visit func(a int) bool) bool {
-		seen, todo := map[int]bool{a / 2: true}, []int{a}
+		walks++
+		seen[a/2], todo = walks, append(todo[:0], a)
 		for len(todo) > 0 {
 			a, todo = todo[len(todo)-1], todo[:len(todo)-1]
 			if visit(a) {
@@ -502,8 +505,8 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 				continue
 			}
 			for _, b := range meet[joint.find(a)] {
-				if !seen[b/2] && (kind != "belt" || b%2 != a%2) { // belts: an end 1 only feeds an end 0
-					seen[b/2] = true
+				if seen[b/2] != walks && (kind != "belt" || b%2 != a%2) { // belts: an end 1 only feeds an end 0
+					seen[b/2] = walks
 					todo = append(todo, b^1)
 				}
 			}
