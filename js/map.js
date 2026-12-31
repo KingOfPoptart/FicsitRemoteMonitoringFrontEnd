@@ -1538,7 +1538,8 @@ class MapView {
   }
   // What's ringed but out of view: an arrow on the edge of the map points to where it is, with its name beside it, in the colour
   // of its ring and faint or strong like it. Several things: an arrow each, those of a colour that lie the same way sharing one
-  // (it points at the nearest and says how many they are), so that a crowd is six arrows at most. A click on a strong one goes there
+  // (it points at the nearest and says how many they are), so that a crowd is six arrows at most, and one of many colours about
+  // twelve between them. A click on a strong one goes there
   edges(r) {
     const ctx = this.ctx, cx = r.width / 2, cy = r.height / 2, m = 2, v = this.view;   // m: its tip is right at the edge
     const d = o => Math.hypot(o.x - cx, o.y - cy), turn = (a, b) => Math.abs((a - b + 540) % 360 - 180), lg = this.covered(r), gap = 14;
@@ -1546,14 +1547,15 @@ class MapView {
     for (const o of this.rung) if (o.x < 0 || o.y < 0 || o.x > r.width || o.y > r.height) { const k = o.sel + o.color; groups.get(k)?.push(o) || groups.set(k, [o]); }
     // the selection's first, then what goes with it, the picked player's, and what's only hovered: each beside those before it
     const rank = g => (g[0].sel ? 0 : 4) + (g[0].sel === 2 ? 2 : g[0].color !== "#fa9549");
+    const all = [...groups.values()], most = g => Math.max(2, Math.min(6, Math.floor(12 / all.filter(o => !o[0].sel === !g[0].sel).length)));   // (hovering doesn't re-bunch the selection's)
     const arrows = [], tags = []; this.aims = [];
-    for (const g of [...groups.values()].sort((a, b) => rank(a) - rank(b))) {
+    for (const g of all.sort((a, b) => rank(a) - rank(b))) {
       for (const o of g) o.th = Math.atan2(o.y - cy, o.x - cx) * 180 / Math.PI;
       g.sort((a, b) => d(a) - d(b));
       let bunch;
       for (let a = 5; ; a *= 2) {   // (5°: on top of each other. Wider until they're few)
         bunch = []; for (const o of g) { const c = bunch.find(c => turn(c.o.th, o.th) < a); if (c) c.n++; else bunch.push({ o, n: 1 }); }
-        if (bunch.length <= 6) break;
+        if (bunch.length <= most(g)) break;
       }
       for (const { o, n } of bunch) {
         const dx = o.x - cx, dy = o.y - cy, sel = o.sel;

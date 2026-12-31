@@ -123,12 +123,19 @@ function makeNetTab(kind) {
   let sel = null, onNet = new Set();   // onNet: the storage the selected network reaches
   const isSel = (k, x) => sel?.kind === k && sel.id === x;
   const pumpOf = pid => Logistics.headlift?.pumps.find(p => p.id === pid);
-  const selNets = () => new Set(!sel ? [] : sel.kind === "net" ? [sel.id] : sel.kind === "st" ? netsOf(sel.id).map(n => n.id) : [pumpOf(sel.id)?.n].filter(Boolean));
+  const netsAt = x => { const p = pumpOf(x); return p ? [p.n] : netsOf(x).map(n => n.id); };   // the networks a storage or a pump is on
+  const selNets = () => new Set(!sel ? [] : sel.kind === "net" ? [sel.id] : netsAt(sel.id));
 
-  function emphasize() {   // on the map: the selected storage or pump is ringed (a network is drawn on top; storage it doesn't reach fades)
+  // what's on a network: its storage and, on a pipe network, its pumps and valves
+  const onto = n => new Map([...net(n)?.st || [], ...(BELT ? [] : Logistics.headlift?.pumps.filter(p => p.n === n).map(p => p.id) || [])].map(x => [x, "var(--related)"]));
+  // under the mouse, in a table or on the map, shown as selecting it would but faintly: a network (what's on it is ringed), a
+  // storage or a pump (its networks light up)
+  let hoverNet = null, hoverAt = null;
+  function emphasize() {   // on the map: the selected storage or pump is ringed. A network is drawn on top, what's on it is ringed as what goes with it and the rest of the storage fades
     onNet = new Set(sel?.kind === "net" ? net(sel.id)?.st || [] : []);
-    map.setEmphasis(sel && sel.kind !== "net" ? new Map([[sel.id, "#fa9549"]]) : null);
+    map.setEmphasis(!sel ? null : sel.kind === "net" ? onto(sel.id) : new Map([[sel.id, "#fa9549"]]), hoverNet && !isSel("net", hoverNet) && onto(hoverNet));
   }
+  function setPreview(n, at = hoverAt) { n = net(n)?.kind === kind ? n : null; if (n !== hoverNet || at !== hoverAt) { hoverNet = n; hoverAt = at; emphasize(); } }
   function select(k, x) {
     sel = k && { kind: k, id: x };
     // the other table lists what goes with it: the storage a network reaches, the networks into a storage (or a pump's)
@@ -323,7 +330,8 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       logistics: b => { const n = net(b.n); return !n || n.kind !== kind || passes(n); },   // the map follows both tables' filters
       storage: s => !mine(s) || stPasses(s),
       highlight: () => sel?.kind === "net" ? [sel.id] : [],
-      lit: () => sel && sel.kind !== "net" ? [...selNets()] : [],   // the networks a selected storage or pump is on: lit as if hovered, they aren't what's selected
+      // the networks a selected storage or pump is on, and a hovered one's: lit as if hovered, they aren't what's selected
+      lit: () => [...new Set([...sel && sel.kind !== "net" ? selNets() : [], ...hoverAt ? netsAt(hoverAt) : []])],
       // a network is selected: storage, pumps and head lift warnings that aren't on it fade
       fade: p => sel?.kind === "net" && (p.storage ? !onNet.has(p.storage) : p.pump ? p.pump.n !== sel.id : !!p.net && p.net !== sel.id),
       onNetClick: nid => pick("net", nid, true),
@@ -331,8 +339,8 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
         else if (p.storage && stTable.rows?.some(r => r.id === p.storage)) pick("st", p.storage, true);
         else if (p.pump && !BELT) pick("pump", p.pump.id, true); else if (net(p.net)?.kind === kind) pick("net", p.net, true); else return false;
         return true; },
-      onNetHover: nid => table.highlight(nid && (r => r.id === nid)),   // map hover -> its row lights up
-      onHover: p => { stTable.highlight(p?.storage && (r => r.id === p.storage));
+      onNetHover: nid => { table.highlight(nid && (r => r.id === nid)); setPreview(nid); },   // map hover -> its row lights up
+      onHover: p => { stTable.highlight(p?.storage && (r => r.id === p.storage)); setPreview(hoverNet, p?.storage || !BELT && p?.pump?.id || null);
         for (const b of root.querySelectorAll("[data-pump]")) b.classList.toggle("hl", b.dataset.pump === p?.id); },
       // Fit frames what the two tables show
       fitTo: () => [...myNets().filter(n => passes(n)).flatMap(n => [worldToImg(n.box[0], n.box[1]), worldToImg(n.box[2], n.box[3])]),
@@ -350,8 +358,8 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
     const ROWS = "tr[data-net], tr[data-st], [data-pump]";
     onPick(root, ROWS, ({ dataset: d }) => d.net ? pick("net", d.net) : d.st ? pick("st", d.st) : pick("pump", d.pump));
     for (const el of [table.el, stTable.el, $(id("Side"))]) if (el) {   // hovering a row picks it out on the map
-      el.addEventListener("mousemove", e => { const d = e.target.closest(ROWS)?.dataset; map.highlight(d?.st || d?.pump || null, d?.net || null); });
-      onLeave(el, () => map.highlight(null));
+      el.addEventListener("mousemove", e => { const d = e.target.closest(ROWS)?.dataset; map.highlight(d?.st || d?.pump || null, d?.net || null); setPreview(d?.net, d?.st || d?.pump || null); });
+      onLeave(el, () => { map.highlight(null); setPreview(null, null); });
     }
     Logistics.listeners.add(() => { if (activeTab === tabName) { emphasize(); render(); } });   // a network's storage list can change
     Storage.listeners.add(() => { if (activeTab === tabName) { emphasize(); render(); } });

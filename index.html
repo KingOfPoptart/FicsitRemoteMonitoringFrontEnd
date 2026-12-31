@@ -14,9 +14,10 @@
     --serious: #ec835a; --track: #2f3540;
     /* chart series (categorical slots 1-4, dark steps validated against --panel for CVD separation) */
     --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-    /* what produces and what consumes, wherever the two are told apart: charts, bars, rows, rings and arrows on the maps.
-       Neither is orange: that's what is selected */
-    --produce: var(--s1); --consume: var(--s3);
+    /* what goes with the selection, on every tab: rings and arrows on the maps, row edges, and the charts and bars that tell the
+       two apart. related: it goes with it (a vehicle's stops, the storage on a network); produce: it makes, supplies or feeds it;
+       consume: it uses it or is fed by it. None is orange: that's what is hovered or selected itself */
+    --related: var(--s1); --produce: var(--s1); --consume: var(--s3);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -269,8 +270,9 @@
   table.dt.fixed td::after, tr.sort-row th::after, .with-icon.cut > span::after, .rel-name::after, .kvrow > span::after, .step span::after, #tab-vehicles .card-head .hint::after,
   .g-world #pgNodeFilter:not(:has(.b))::after, .g-world #pgNodeFilter b::after { content: ""; display: block; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
-  /* rows related to the clicked item: blue edge = makes it, orange = uses it */
-  table.dt tr.rel td:first-child, table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--produce); }   /* rel: linked to the selected row */
+  /* rows that go with what's selected, edged in the colour they're ringed in on the map: blue = makes it (or just goes with it), green = uses it */
+  table.dt tr.rel td:first-child { box-shadow: inset 4px 0 0 var(--related); }
+  table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--produce); }
   table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--consume); }
   /* a table's selection filter, in its card's head: the icon and name of what its rows go with, and an × to drop it (see
      DataTable.relate). It has the room that's left on the line, cut with "…": the head never grows a line for it */

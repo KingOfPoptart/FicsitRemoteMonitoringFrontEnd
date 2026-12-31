@@ -167,12 +167,17 @@ const SinkTab = (() => {
   function sinkTip(r) { return Sink.tip(r, r.name); }
   // the selected sink and the machines feeding it (or the selected item: the machines making it and the sinks it goes to) are ringed on
   // the map; the other sinks and machines fade (see fade below)
-  function emphasize() {
-    if (!map) return;
-    const r = sel && rows.find(x => x.id === sel), it = selItem && Sink.byItem(rows).find(i => i.item === selItem);
-    const em = new Map((it ? [...it.sinks] : r ? [r.id] : []).map(id => [id, it ? "#ffffff" : "#fa9549"]));   // the selected sink: orange, like anything selected
-    for (const src of it ? it.srcs : r ? r.feeds.map(f => f.src) : []) em.set(src, SINK_COLOR);
-    map.setEmphasis(em);
+  let preview = null;   // { sink } or { item }: the row under the mouse, ringed faintly as selecting it would
+  function rings(id, item) {
+    const r = id && rows.find(x => x.id === id), it = item && Sink.byItem(rows).find(i => i.item === item);
+    const em = new Map((it ? [...it.sinks] : r ? [r.id] : []).map(id => [id, it ? "var(--consume)" : "#fa9549"]));   // a sink: orange, like anything selected. An item's sinks consume it
+    for (const src of it ? it.srcs : r ? r.feeds.map(f => f.src) : []) em.set(src, "var(--produce)");
+    return em;
+  }
+  function emphasize() { if (map) map.setEmphasis(rings(sel, selItem), preview && rings(preview.sink, preview.item)); }
+  function setPreview(sink, item) {
+    const p = sink && sink !== sel ? { sink } : item && item !== selItem ? { item } : null;
+    if (p?.sink !== preview?.sink || p?.item !== preview?.item) { preview = p; emphasize(); }
   }
   // one thing is selected at a time: a sink, an item, or nothing
   function select(id, item = null) {
@@ -248,12 +253,14 @@ const SinkTab = (() => {
       fade: p => !!map.emphasis && (p.layer === "sinks" || p.layer === "feeds") && !map.emphasis.has(p.id),
       onClick: p => { if (!p) { if (sel || selItem) select(null); return; }   // empty map
         const s = p.layer === "sinks" ? p.id : p.sinks?.has(sel) ? sel : [...(p.sinks || [])][0]; if (s) pick(s, true); return s; },
-      onHover: p => sinkTable.highlight(p && (r => r.id === p.id || p.sinks?.has(r.id))),
+      onHover: p => { sinkTable.highlight(p && (r => r.id === p.id || p.sinks?.has(r.id))); setPreview(p?.layer === "sinks" && p.id); },
     });
     onPick($("skSinks"), "tr[data-sink]", tr => pick(tr.dataset.sink));
     onPick($("skItems"), "tr[data-item]", tr => pickItem(tr.dataset.item));
-    $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); });
-    onLeave($("skSinks"), () => map.highlight(null));
+    $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); setPreview(tr?.dataset.sink); });
+    onLeave($("skSinks"), () => { map.highlight(null); setPreview(); });
+    $("skItems").addEventListener("mousemove", e => setPreview(null, e.target.closest("tr[data-item]")?.dataset.item));
+    onLeave($("skItems"), () => setPreview());
     $("skItemClear").addEventListener("click", () => itemTable.clearFilters());
     $("skSinkClear").addEventListener("click", () => sinkTable.clearFilters());
     root.addEventListener("click", e => {
