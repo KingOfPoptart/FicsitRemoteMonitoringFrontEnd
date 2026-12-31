@@ -20,7 +20,7 @@ var (
 	jsPath   = regexp.MustCompile(`^/js/[a-z0-9-]+\.js$`)
 	imgPath  = regexp.MustCompile(`^/img/(icons/)?[a-z0-9-]+\.png$`)
 	reqLog   = log.New(os.Stderr, "", 0)
-	noLogFor = []string{"/api/", "/hist/", "/sinks", "/hypertubes", "/update/status"} // polling would flood the console
+	noLogFor = []string{"/api/", "/hist/", "/sinks", "/hypertubes", "/update/status", "/live"} // polling would flood the console
 )
 
 const iconFallback = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12" fill="#8993a4" fill-opacity=".12" stroke="#8993a4" stroke-width="1.5"/><text x="16" y="24" fill="#8993a4" font-family="Arial,sans-serif" font-size="23" font-weight="600" text-anchor="middle">?</text></svg>`
@@ -43,6 +43,9 @@ func (w *statusWriter) WriteHeader(code int) {
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap: for live(), which takes over the connection
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *statusWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
@@ -80,6 +83,8 @@ func route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(p, "/api/"):
 		proxy(w, r, p[len("/api/"):])
+	case p == "/live":
+		live(w, r)
 	case p == "/logistics":
 		logistics(w, r)
 	case p == "/sinks":
@@ -142,11 +147,11 @@ func sendBody(w http.ResponseWriter, r *http.Request, status int, b *Body, heade
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
 	data := b.Raw
-	if gz := b.Gzipped(); gz != nil {
+	if len(data) >= gzipMin {
 		h.Add("Vary", "Accept-Encoding")
 		if acceptsGzip(r) {
 			h.Set("Content-Encoding", "gzip")
-			data = gz
+			data = b.Gzipped()
 		}
 	}
 	h.Set("Content-Length", strconv.Itoa(len(data)))

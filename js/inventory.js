@@ -131,7 +131,7 @@ const InventoryTab = (() => {
   const link = { filter: () => dTable.toggleFilter("fill", ["At Limit"]) };   // (nothing on another tab leads here)
   return {
     link,
-    show() { if (!inited) init(); render(); load(); if (!timer) timer = every(load, 5000); },
+    show() { if (!inited) init(); render(); load(); if (!timer) timer = every(load, LIVE_MS); },
     hide() { stopPoll(timer); timer = null; },
   };
 })();

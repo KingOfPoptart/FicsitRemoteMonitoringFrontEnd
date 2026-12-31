@@ -370,7 +370,11 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       onLeave(el, () => { map.highlight(null); setPreview(null, null); });
     }
     Logistics.listeners.add(() => { if (activeTab === tabName) { emphasize(); render(); } });   // a network's storage list can change
-    Storage.listeners.add(() => { if (activeTab === tabName) { emphasize(); render(); } });
+    let shown = "";
+    Storage.listeners.add(() => {   // only what this tab lists: the other one's tanks change every second
+      const now = activeTab === tabName && JSON.stringify(myStorage().map(s => [s, depotFull(s)]));
+      if (now && now !== shown) { shown = now; emphasize(); render(); }
+    });
     inited = true;
   }
 

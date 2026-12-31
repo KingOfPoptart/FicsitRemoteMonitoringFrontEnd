@@ -19,12 +19,13 @@ import (
 // connected ends straight above each other (a conveyor lift) form one network. A network feeds "production" if any
 // end sits at a machine or extractor and "power" if at a generator; other buildings it reaches are listed by name.
 // Only while someone is looking: getBelts / getPipes are big and FRM answers them on the game thread (a short hitch
-// on the server), so it's every minute for a page showing them, every 5 minutes for one in the background, else never.
+// on the server: 0.3 and 0.15 s in a factory with 3,000 belts), so it's every minute for a page showing them, every 5
+// minutes for one in the background, else never. Pages with a connection get each result as soon as it's there (feedNow).
 
 const (
 	logiEveryS   = 60
 	logiBgEveryS = 300
-	logiIdleS    = 180
+	logiIdleS    = 90 // (a page asks at least once a minute)
 )
 
 var logi struct {
@@ -47,7 +48,7 @@ func since(t time.Time) float64 {
 
 // logisticsDue (logi locked)
 func logisticsDue() bool {
-	if since(logi.tried) < 30 { // working on it, or FRM just failed: don't hammer it
+	if since(logi.tried) < 10 { // working on it, or FRM just failed: don't hammer it
 		return false
 	}
 	age := since(logi.t)
@@ -1185,7 +1186,7 @@ func fetchAll(maxAge float64, eps ...string) (map[string][]Obj, error) {
 }
 
 func computeLogistics() ([]byte, error) {
-	d, err := fetchAll(30, "getFactory", "getExtractor", "getGenerators", "?getFluidBuffer", "getStorageInv", "getPowerUsage",
+	d, err := fetchAll(10, "getFactory", "getExtractor", "getGenerators", "?getFluidBuffer", "getStorageInv", "getPowerUsage",
 		"getBelts", "getLifts", "getSplitterMerger", "getPump", "getPipes", "getPipeJunctions",
 		"?getTruckStation", "?getDroneStation", "?getTrainStation")
 	if err != nil {
@@ -1422,5 +1423,6 @@ func logisticsWorker() {
 		logi.Lock()
 		logi.json, logi.t = newBody(b), time.Now()
 		logi.Unlock()
+		feedNow("/logistics")
 	}
 }

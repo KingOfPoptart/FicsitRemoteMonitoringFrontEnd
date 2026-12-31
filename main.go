@@ -15,6 +15,7 @@
 //	/logistics                every belt, conveyor lift and pipe (tier, production / power) and their networks, plus pipe head
 //	                          lift: pumps and pipe runs higher than their source can push (worked out every 60 s while a page
 //	                          shows them, every 5 min for a page in the background, else not at all)
+//	/live                     any of the above, pushed over a WebSocket as it changes (see push.go)
 //	/update/status            this version, and whether a newer GitHub release is out (checked every 6 h; see updater.go)
 //	POST /update              install it and restart (only from this machine); POST /update/check: check GitHub now
 //

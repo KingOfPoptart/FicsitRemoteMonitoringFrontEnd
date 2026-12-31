@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -406,8 +407,8 @@ func TestMomentaryZero(t *testing.T) {
 	}))
 	defer srv.Close()
 	old := frmURL
-	frmURL, zeroIDs["getFactory"] = srv.URL, map[string]bool{}
-	defer func() { frmURL, zeroIDs["getFactory"] = old, map[string]bool{} }()
+	frmURL, *zeroIDs["getFactory"] = srv.URL, map[string]bool{}
+	defer func() { frmURL, *zeroIDs["getFactory"] = old, map[string]bool{} }()
 	for i, c := range []struct {
 		answers []string
 		want    string
@@ -445,4 +446,50 @@ func TestPowerFree(t *testing.T) {
 			t.Errorf("%+v: %v", c.l[0], got)
 		}
 	}
+}
+
+// Asked every second, an endpoint that takes a while answers with something new every second, not every other one; and
+// those who waited for an answer that was on its way share it.
+func TestEverySecond(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		time.Sleep(300 * time.Millisecond)
+		fmt.Fprintf(w, "[%d]", n)
+	}))
+	defer srv.Close()
+	old := frmURL
+	frmURL = srv.URL
+	defer func() { frmURL = old; clear(cache); clear(last) }()
+	t0 := time.Now()
+	a := frm("getPower", -1)
+	time.Sleep(time.Until(t0.Add(time.Second)))
+	if b := frm("getPower", -1); string(a.body.Raw) == string(b.body.Raw) {
+		t.Fatal("a second later: the same answer again")
+	}
+	go frm("getPlayer", 0)
+	time.Sleep(100 * time.Millisecond)
+	if frm("getPlayer", 0); n != 3 {
+		t.Fatalf("asked %d times, not once for the two waiting for it", n-2)
+	}
+}
+
+// Machines and extractors coming in at the same moment, as they do for a page that shows both (this ended the program).
+func TestAtOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "[]") }))
+	defer srv.Close()
+	old := frmURL
+	frmURL = srv.URL
+	defer func() { frmURL = old; clear(cache); clear(last) }()
+	var wg sync.WaitGroup
+	for _, ep := range []string{"getFactory", "getExtractor"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 2000 {
+				frm(ep, 0)
+			}
+		}()
+	}
+	wg.Wait()
 }
