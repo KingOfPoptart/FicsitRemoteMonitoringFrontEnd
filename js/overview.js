@@ -16,9 +16,9 @@ const Overview = (() => {
   }
   async function fast() {
     await load(["getPower", "getSessionInfo", "getSpaceElevator", "getHUBTerminal", "getResourceSink", "getTradingPost"]);
+    if (d.getPower) PowerNet.setGrids(d.getPower);
     render();
   }
-  // machines and items: the copy server.py's history recorder takes every 15 s does (these replies are the biggest FRM has)
   const extractors = () => Production.pollExtractors();   // for the machine popups' extractor history
   // ---- Logistics card: belts and pipes, tiers, unconnected ends (data from the shared /logistics fetch)
   function renderLogistics() {
@@ -44,7 +44,7 @@ const Overview = (() => {
   async function slow() { await load(["getSchematics"]); render(); }
   async function powerHist() {
     try {
-      const h = await (await fetch("/hist/power?mins=60", { cache: "no-store" })).json();
+      const h = await (await live("/hist/power?mins=60")).json();
       // the biggest grid; if the live grid list hasn't arrived (or a request failed), the biggest one in the history
       const g = d.getPower && [...d.getPower].sort((a, b) => b.PowerCapacity - a.PowerCapacity)[0];
       const lastCap = k => { const c = h.groups[k].cap; for (let i = c.length - 1; i >= 0; i--) if (c[i] != null) return c[i]; return 0; };
@@ -260,7 +260,7 @@ const Overview = (() => {
     show() {
       if (!map) init();
       fast().then(powerHist); extractors(); slow(); Logistics.start(); VehSrc.need(); FactorySrc.need(); Players.need();
-      if (!timers.length) timers = [every(fast, 3000), every(extractors, 15000), every(slow, 60000), every(powerHist, 15000)];
+      if (!timers.length) timers = [every(fast, LIVE_MS), every(extractors, 15000), every(slow, 60000), every(powerHist, 15000)];
     },
     hide() { timers.forEach(stopPoll); timers = []; },
   };

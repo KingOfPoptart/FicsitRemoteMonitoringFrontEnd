@@ -36,7 +36,7 @@ var blocked = map[string]bool{}
 var frmURL = "http://localhost:8080"
 
 const (
-	cacheS        = 1.0
+	cacheS        = 0.9 // (pages ask for the small ones every second)
 	lastSaveS     = 300
 	offlineRetryS = 5
 )
@@ -88,7 +88,8 @@ func gzipBytes(raw []byte) []byte {
 }
 
 type cached struct {
-	t      time.Time
+	t      time.Time // asked for
+	done   time.Time // came in
 	status int
 	body   *Body
 }
@@ -333,13 +334,14 @@ func frm(ep string, maxAge float64) reply {
 			maxAge = s
 		}
 	}
+	came := time.Now()
 	l := epLocks[ep]
 	l.Lock()
 	defer l.Unlock()
 	cacheMu.Lock()
 	hit, ok := cache[ep]
 	cacheMu.Unlock()
-	if ok && time.Since(hit.t).Seconds() < maxAge {
+	if ok && (time.Since(hit.t).Seconds() < maxAge || hit.done.After(came)) { // (or it came in while this one waited for it)
 		return reply{hit.status, hit.body, 0}
 	}
 	lastMu.Lock()
@@ -353,6 +355,7 @@ func frm(ep string, maxAge float64) reply {
 		}
 		return reply{502, newBody([]byte(`{"error":"FRM not answering, and there is no earlier answer for this yet"}`)), 0}
 	}
+	asked := time.Now() // its age counts from here: from when it came in, asking every second would get each answer twice
 	status, raw, unreachable := fetchFRM(ep)
 	if status == 200 && zeroIDs[ep] != nil {
 		raw = steady(ep, raw)
@@ -360,7 +363,7 @@ func frm(ep string, maxAge float64) reply {
 	if status == 200 { // errors aren't cached: once FRM is back, the next call should reach it
 		b := newBody(raw)
 		cacheMu.Lock()
-		cache[ep] = cached{time.Now(), 200, b}
+		cache[ep] = cached{asked, time.Now(), 200, b}
 		cacheMu.Unlock()
 		lastMu.Lock()
 		last[ep] = lastAnswer{unixNow(), b}
@@ -378,7 +381,7 @@ func frm(ep string, maxAge float64) reply {
 }
 
 // A running machine's productivity now and then reads 0 for a single tick, and its rates with it. With hundreds of
-// machines a poll in thirty or so has one, which would show as stopped until the next poll (a minute, in /logistics).
+// machines a poll in thirty or so has one, which would show as stopped until the next poll.
 // zeroIDs: by endpoint, the producing machines at 0 in its last answer. One that's there again really is at 0 (just
 // built, say).
 var zeroIDs = map[string]map[string]bool{"getFactory": {}, "getExtractor": {}}

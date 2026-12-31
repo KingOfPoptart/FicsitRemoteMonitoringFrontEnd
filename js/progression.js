@@ -78,8 +78,9 @@ const Progression = (() => {
   const ui = (() => { try { return { node: [], ...JSON.parse(localStorage.getItem("pg.ui") || "{}") }; } catch { return { node: [] }; } })();
   ui.node = Array.isArray(ui.node) ? ui.node : ui.node ? [ui.node] : [];
 
+  const SLOWER = { getProdStats: 9, getWorldInv: 9 };   // big ones in fast(): a copy up to so many seconds old will do
   async function load(eps) {
-    const res = await Promise.allSettled(eps.map(e => getJSON(e)));
+    const res = await Promise.allSettled(eps.map(e => getJSON(e, SLOWER[e])));
     eps.forEach((e, i) => {
       const r = res[i];
       if (e === "getDropPod") {
@@ -357,7 +358,7 @@ const Progression = (() => {
     show() {
       if (!map) init();
       fast(); slow(); finds(); world();
-      if (!timers.length) timers = [every(fast, 10000), every(slow, 60000), every(finds, 10000), every(world, 300000)];
+      if (!timers.length) timers = [every(fast, LIVE_MS), every(slow, 60000), every(finds, 10000), every(world, 300000)];
     },
     hide() { timers.forEach(stopPoll); timers = []; },
   };

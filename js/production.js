@@ -202,7 +202,7 @@ const Production = (() => {
     chart.emptyText = "No history yet — the server records it while it runs.";
     try {
       const range = ui.range;
-      const h = await (await fetch(`/hist/production?mins=${range}`, { cache: "no-store" })).json();
+      const h = await (await live(`/hist/production?mins=${range}`)).json();
       if (range !== ui.range || item !== detail()) return;   // a newer request replaced this one
       const it = h.items[item];
       const zeros = h.t.map(() => 0);
@@ -490,7 +490,7 @@ const Production = (() => {
     return html + Pop.where(m.loc);
   }
   let extHist = {};
-  async function pollExtractors() { try { extHist = await (await fetch("/hist/extractors", { cache: "no-store" })).json(); } catch {} }
+  async function pollExtractors() { try { extHist = await (await live("/hist/extractors")).json(); } catch {} }
 
   // ---- markup + events -----------------------------------------------------------------------
   function init() {

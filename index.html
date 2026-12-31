@@ -760,7 +760,7 @@ function worldToImg(x, y) {
 // stale: the game server isn't answering and server.py handed back the last state it reported ({ at, since } in ms)
 let stale = null;
 async function getJSON(ep, maxAge) {
-  const r = await fetch("/api/" + ep + (maxAge ? "?max_age=" + maxAge : ""), { cache: "no-store" });
+  const r = await live("/api/" + ep + (maxAge ? "?max_age=" + maxAge : ""));
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);
   const at = r.headers.get("X-Stale");
@@ -904,15 +904,16 @@ function goTo(tab, f, id) {
   const land = () => {
     if (going !== go) return;   // on to somewhere else already
     const ready = to.ready(f, id);
-    if (!ready && Date.now() < until) return void setTimeout(land, 200);
+    if (!ready && Date.now() < until) return;   // again when the next data comes in
     going = null;
     if (!ready) return;
     if (id) to.select(id);
     for (const seg of root.querySelectorAll(".seg")) seg.scrollLeft = segArrow(seg);
     to.map().show(to.target(f, id));
   };
-  shown.then(land);
+  shown.then(() => { go.land = land; land(); });
 }
+onFetched = () => going?.land?.();
 const newTab = e => e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;   // the browser's own ways to open a link
 onPick(document, "[data-go]", ({ dataset: d }, e) => { if (!newTab(e)) goTo(d.go, d.f, d.id); });
 document.addEventListener("click", e => { if (e.target.closest("a[data-go]") && !newTab(e)) e.preventDefault(); });

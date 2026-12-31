@@ -446,3 +446,29 @@ func TestPowerFree(t *testing.T) {
 		}
 	}
 }
+
+// Asked every second, an endpoint that takes a while answers with something new every second, not every other one; and
+// those who waited for an answer that was on its way share it.
+func TestEverySecond(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		time.Sleep(300 * time.Millisecond)
+		fmt.Fprintf(w, "[%d]", n)
+	}))
+	defer srv.Close()
+	old := frmURL
+	frmURL = srv.URL
+	defer func() { frmURL = old; clear(cache); clear(last) }()
+	t0 := time.Now()
+	a := frm("getPower", -1)
+	time.Sleep(time.Until(t0.Add(time.Second)))
+	if b := frm("getPower", -1); string(a.body.Raw) == string(b.body.Raw) {
+		t.Fatal("a second later: the same answer again")
+	}
+	go frm("getPlayer", 0)
+	time.Sleep(100 * time.Millisecond)
+	if frm("getPlayer", 0); n != 3 {
+		t.Fatalf("asked %d times, not once for the two waiting for it", n-2)
+	}
+}

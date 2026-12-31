@@ -4,7 +4,7 @@
 "use strict";
 
 const Power = (() => {
-  const POLL_MS = 2000, DETAIL_MS = 5000;
+  const POLL_MS = LIVE_MS, DETAIL_MS = 5000;
   const RANGES = [["10m", 10], ["1h", 60], ["6h", 360], ["24h", 1440]];
   const G_STATUS = {
     fuse:    { label: "Fuse tripped", color: "var(--bad)", title: "The grid's fuse blew; reset it at a power pole or generator" },
@@ -137,9 +137,7 @@ const Power = (() => {
     try {
       groups = await getJSON("getPower");
       sortGroups();
-      // same getPower the tiles/charts use — keep PowerNet's copy current so map tips / red wires match (no extra poll)
-      PowerNet.grids = groups;
-      PowerNet.groupOf = new Map(groups.flatMap(gr => (gr.AssociatedCircuits || []).map(c => [c, gr.CircuitGroupID])));
+      PowerNet.setGrids(groups);
       loaded = true; setConn(true); render();
     } catch (e) { setConn(false, e.message); }
   }
@@ -309,7 +307,7 @@ const Power = (() => {
 
   async function pollHistory() {
     try {
-      const range = ui.range, h = await (await fetch(`/hist/power?mins=${range}`, { cache: "no-store" })).json();
+      const range = ui.range, h = await (await live(`/hist/power?mins=${range}`)).json();
       if (range === ui.range) { hist = h; renderCharts(); }   // ignore a reply for a range that's no longer selected
     } catch {}
   }

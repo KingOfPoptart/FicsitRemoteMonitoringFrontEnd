@@ -87,7 +87,7 @@ const Pop = {
  */
 // Players on any map: MapView({ players: true }) adds this layer, and one shared poll keeps every such map updated.
 const PLAYER_COLOR = "#22d3ee";   // cyan: nothing else on the maps uses it
-const playerLayer = () => ({ key: "players", group: "People", label: "Players", color: PLAYER_COLOR, size: 6, shape: "player", top: true, glide: 5000 });   // glide: the poll interval
+const playerLayer = () => ({ key: "players", group: "People", label: "Players", color: PLAYER_COLOR, size: 6, shape: "player", top: true, glide: LIVE_MS });   // glide: the poll interval
 // Every map can show everything (one Layers menu with every kind of thing); each kind comes from a shared source that
 // fetches only while it's needed: a tab that uses its data is open (src.need() from that tab), or a map on the open
 // tab has one of its layers switched on (see every() in poll.js). Switching a layer on fetches it at once.
@@ -96,7 +96,7 @@ const wanted = src => src.tabs.has(activeTab) || [...src.maps].some(mv => mv.tab
 function runSource(src, ms) {
   if (!src.timer) src.timer = every(() => src.poll(), ms, () => wanted(src), true);
   // checked a tick later: the Vehicles map is built while the page is still starting up (before it knows the open tab)
-  setTimeout(() => { if (wanted(src) && !src.loaded && !src.busy) { src.busy = true; Promise.resolve(src.poll()).finally(() => { src.busy = false; }); } });
+  setTimeout(() => { if (wanted(src) && !src.loaded && !src.busy) { src.busy = true; Promise.resolve(src.timer.run()).finally(() => { src.busy = false; }); } });
 }
 const SOURCES = [];
 // FRM 1.5.5+ getPlayer pitch = where the player is looking (-90 down .. 90 up); older FRM always sent 0
@@ -127,8 +127,8 @@ function glideFrom(q, o, ms, now) {
 }
 const Players = {
   list: [], maps: new Set(), tabs: new Set(), timer: null, loaded: false, owns: k => k === "players",
-  attach(mv) { this.maps.add(mv); this.push(mv); runSource(this, 5000); },
-  need() { this.tabs.add(activeTab); runSource(this, 5000); },
+  attach(mv) { this.maps.add(mv); this.push(mv); runSource(this, LIVE_MS); },
+  need() { this.tabs.add(activeTab); runSource(this, LIVE_MS); },
   async poll() {
     try { this.list = await getJSON("getPlayer"); this.loaded = true; } catch { return; }
     for (const mv of this.maps) this.push(mv);
@@ -228,12 +228,12 @@ const Logistics = {
   async poll() {
     try {
       // ?bg=1: only a page in the background is asking, so the server works the networks out less often
-      const r = await fetch("/logistics" + (document.hidden ? "?bg=1" : ""), { cache: "no-store" }); if (!r.ok) throw 0;
+      const r = await live("/logistics" + (document.hidden ? "?bg=1" : "")); if (!r.ok) throw 0;
       // an old result (nobody was looking, so the server stopped working it out): it is on it now, look again soon
       if (+r.headers.get("X-Age") > 90 && !document.hidden) setTimeout(() => this.poll(), 10000);
       Object.assign(this, await r.json());
       this.byId = new Map(this.networks.map(n => [n.id, n])); this.loaded = true;
-    } catch { if (!this.belts.length) setTimeout(() => this.poll(), 5000); return; }   // server still working it out
+    } catch { if (!this.belts.length) setTimeout(() => this.timer.run(), 5000); return; }   // server still working it out
     for (const mv of this.maps) { this.push(mv); mv.renderButtons(); mv.draw(); }
     for (const f of this.listeners) f();
   },
@@ -418,8 +418,7 @@ const PowerNet = {
     const usage = ok(u) || [], gens = ok(g) || [], poles = ok(p) || [];   // getPowerPoles needs the newer FRM build
     this.usage = ok(u) || this.usage || [];
     this.generators = ok(g) || this.generators || [];
-    this.grids = ok(w) || this.grids || []; this.loaded = true;
-    this.groupOf = new Map((ok(w) || []).flatMap(gr => (gr.AssociatedCircuits || []).map(c => [c, gr.CircuitGroupID])));
+    this.setGrids(ok(w) || this.grids || []); this.loaded = true;
     this.poles = poles.map(x => ({ ...x, kind: /Tower/i.test(x.ClassName) ? "towers" : /Wall/i.test(x.ClassName) ? "outlets" : "poles", circuits: [x.CircuitID] }));
     this.switchStatus = s.status === "fulfilled" ? "ready" : "unavailable";
     // a switch joins two circuits; keep both for map membership, but wire ends must pick one side (see sideOfSwitch)
@@ -450,6 +449,8 @@ const PowerNet = {
     for (const mv of this.maps) this.push(mv);
     for (const f of this.listeners) f();
   },
+  // getPower's list: also from the tabs that have it more often, so the map's tips and red wires match what they show
+  setGrids(grids) { this.grids = grids; this.groupOf = new Map(grids.flatMap(gr => (gr.AssociatedCircuits || []).map(c => [c, gr.CircuitGroupID]))); },
   gridOf(circuit) { const id = this.groupOf.get(circuit); return id == null ? null : (this.grids || []).find(g => g.CircuitGroupID === id); },
   push(mv) {
     const keep = mv.opts.powerNet, pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, z: o.location.z, tab: "power", ...extra };
@@ -510,8 +511,8 @@ function drawPowerLines(mv, keep) {
 }
 
 // Storage on any map: MapView({ storage: s => bool }) adds a layer per kind of storage (containers, boxes, fluid
-// buffers, Dimensional Depot uploaders, crates) with the ones the filter keeps. One shared poll every 10 s of
-// getStorageInv + getFluidBuffer + getCrateInv + getCloudInv (the depot's contents). getFluidBuffer, the slot counts
+// buffers, Dimensional Depot uploaders, crates) with the ones the filter keeps. One shared poll every second of
+// getStorageInv (a big one: every 10 s) + getFluidBuffer + getCrateInv + getCloudInv (the depot's contents). getFluidBuffer, the slot counts
 // and the depot limits need the newer FRM build; without them buffers are missing and slots are estimated.
 const STORAGE_TYPES = {   // ClassName -> [name, kind, slots (when FRM doesn't say), icon]
   Build_StorageContainerMk1_C: ["Storage Container", "items", 24],
@@ -535,10 +536,10 @@ const storageLayers = keep => STORAGE_ORDER.map(type => { const k = storageKind(
 const Storage = {
   list: [], cloud: [], hasBuffers: false, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
   owns: k => k.startsWith("st:"),
-  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 10000); },
-  start() { this.tabs.add(activeTab); runSource(this, 10000); },
+  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, LIVE_MS); },
+  start() { this.tabs.add(activeTab); runSource(this, LIVE_MS); },
   async poll() {
-    const [s, f, c, d] = await Promise.allSettled(["getStorageInv", "getFluidBuffer", "getCrateInv", "getCloudInv"].map(e => getJSON(e)));
+    const [s, f, c, d] = await Promise.allSettled([getJSON("getStorageInv", 9), getJSON("getFluidBuffer"), getJSON("getCrateInv"), getJSON("getCloudInv")]);
     const ok = r => r.status === "fulfilled" ? r.value : null;
     if (!ok(s) && !ok(f)) return;
     const items = inv => (inv || []).map(i => ({ name: i.Name, amount: i.Amount, stack: i.MaxAmount || 1 }));
@@ -610,7 +611,7 @@ const Hyper = {
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 30000); },
   start() { this.tabs.add(activeTab); runSource(this, 30000); },
   async poll() {
-    try { const r = await fetch("/hypertubes", { cache: "no-store" }); if (!r.ok) throw 0; Object.assign(this, await r.json()); }
+    try { const r = await live("/hypertubes"); if (!r.ok) throw 0; Object.assign(this, await r.json()); }
     catch { return; }
     this.byId = new Map(this.networks.map(n => [n.id, n]));
     this.loaded = true;
@@ -699,11 +700,10 @@ const elevatorTip = o => { const parts = o.CurrentPhase || [], done = o.FullyUpg
 const FactorySrc = {
   prod: null, d: {}, sinks: null, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
   owns: k => ["machines", "gens", "hub", "elevator", "sinks"].includes(k),
-  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 15000); },
-  need() { this.tabs.add(activeTab); runSource(this, 15000); },
+  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 5000); },
+  need() { this.tabs.add(activeTab); runSource(this, 5000); },
   async poll() {
-    // machines: the copy server.py's history recorder takes every 15 s (the biggest replies FRM has)
-    const [p, tp, se, hub, sk] = await Promise.allSettled([Production.snapshot(20), getJSON("getTradingPost"), getJSON("getSpaceElevator"), getJSON("getHUBTerminal"), Sink.sinks()]);
+    const [p, tp, se, hub, sk] = await Promise.allSettled([Production.snapshot(), getJSON("getTradingPost"), getJSON("getSpaceElevator"), getJSON("getHUBTerminal"), Sink.sinks()]);
     const ok = r => r.status === "fulfilled" ? r.value : null;
     if (ok(p)) this.prod = ok(p);
     for (const [k, r] of [["getTradingPost", tp], ["getSpaceElevator", se], ["getHUBTerminal", hub]]) if (ok(r)) this.d[k] = ok(r);
@@ -731,12 +731,12 @@ const FactorySrc = {
 const VEH_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", full: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
 const VehSrc = {
   list: [], maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false, owns: k => k === "veh",
-  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 3000); },
-  need() { this.tabs.add(activeTab); runSource(this, 3000); },
+  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, LIVE_MS); },
+  need() { this.tabs.add(activeTab); runSource(this, LIVE_MS); },
   async poll() {
     try {
       const [w, t, dr, ports] = await Promise.all([getJSON("getVehicles"), getJSON("getTrains").catch(() => []),
-        getJSON("getDrone").catch(() => []), getJSON("getDroneStation").catch(() => null)]);
+        getJSON("getDrone").catch(() => []), getJSON("getDroneStation", 2.5).catch(() => null)]);
       if (ports) Vehicles.setDronePorts(ports);
       this.list = w.map(Vehicles.fromWheeled).concat(t.map(Vehicles.fromTrain), dr.map(Vehicles.fromDrone)); this.loaded = true;
     } catch { return; }
@@ -953,7 +953,7 @@ class MapView {
     const world = opts.world || {}, inOn = world.on || (() => false), replaces = new Set(world.replaces || []);
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
-    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: 3000 }, ...Vehicles.networkLayers(),
+    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: LIVE_MS }, ...Vehicles.networkLayers(),
                     ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics, k => this.layers.find(l => l.key === k)?.on), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!l.always || !!inOn(l);   // shared: off unless this tab is about them (players always on)

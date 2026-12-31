@@ -228,7 +228,7 @@ type cachedJSON struct {
 func (c *cachedJSON) get() (*Body, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.body == nil || time.Since(c.t) >= c.every {
+	if c.body == nil || time.Since(c.t) >= c.every-5*time.Second { // (pages ask every `every`: just before it's that old will do, or they'd get it a round late)
 		v, err := c.build()
 		if err != nil {
 			return nil, err

@@ -40,7 +40,7 @@ const Sink = {
       (s.other.length ? Pop.sec("Also from") + s.other.slice(0, 4).map(o => Pop.row(esc(o.name), o.holds.map(h => `${fmtNum(h.n)} ${esc(h.item)}`).join(", ") || "empty")).join("") : "") +
       "";
   },
-  async sinks() { const r = await fetch("/sinks", { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
+  async sinks() { const r = await live("/sinks"); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
 };
 
 // indigo: nothing else on the maps uses it (orange is the HUB and Space Elevator)
@@ -83,7 +83,7 @@ const SinkTab = (() => {
   async function pollSinks() { try { data = await Sink.sinks(); rows = sinkRows(); } catch {} render(); placeSinks(); }
   async function pollHistory() {
     try {
-      const range = ui.range, h = await (await fetch(`/hist/sink?mins=${range}`, { cache: "no-store" })).json();
+      const range = ui.range, h = await (await live(`/hist/sink?mins=${range}`)).json();
       if (range === ui.range) { hist = h; renderChart(); }
     } catch {}
   }
@@ -284,7 +284,7 @@ const SinkTab = (() => {
     show() {
       if (!inited) init();
       render(); poll(); pollHistory(); Logistics.start();
-      if (!timers.length) timers = [every(poll, 5000), every(pollSinks, 60000), every(pollHistory, 15000)];
+      if (!timers.length) timers = [every(poll, LIVE_MS), every(pollSinks, 60000), every(pollHistory, 15000)];
       return pollSinks();
     },
     hide() { timers.forEach(stopPoll); timers = []; },
