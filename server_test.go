@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -369,4 +370,62 @@ func gunzip(t *testing.T, b []byte) []byte {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// A running machine that reads 0 for one tick is asked for again; one that keeps reading 0 only once.
+func TestMomentaryZero(t *testing.T) {
+	m := func(id string, on bool, rate int) string {
+		b, _ := json.Marshal(map[string]any{"ID": id, "IsProducing": on, "production": []any{map[string]any{"CurrentProd": rate, "MaxProd": 60}}})
+		return string(b)
+	}
+	fine := "[" + m("a", true, 50) + "," + m("b", true, 0) + "," + m("off", false, 0) + "]"
+	blip := "[" + m("a", true, 0) + "," + m("b", true, 0) + "," + m("off", false, 0) + "]"
+	other := "[" + m("a", true, 50) + "," + m("b", true, 0) + "," + m("c", true, 0) + "]"
+	var answers []string
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, answers[min(asked, len(answers)-1)])
+		asked++
+	}))
+	defer srv.Close()
+	old := frmURL
+	frmURL, zeroIDs["getFactory"] = srv.URL, map[string]bool{}
+	defer func() { frmURL, zeroIDs["getFactory"] = old, map[string]bool{} }()
+	for i, c := range []struct {
+		answers []string
+		want    string
+		asked   int
+	}{{[]string{fine}, fine, 2}, {[]string{fine}, fine, 1}, {[]string{blip, fine}, fine, 2}, {[]string{fine}, fine, 1}, {[]string{blip, blip}, blip, 2}, {[]string{blip}, blip, 1},
+		{[]string{fine}, fine, 1}, {[]string{blip, other, fine}, fine, 3}} {
+		answers, asked = c.answers, 0
+		_, raw, _ := fetchFRM("getFactory")
+		if got := string(steady("getFactory", raw)); got != c.want || asked != c.asked {
+			t.Errorf("%d: asked %d times, want %d; got %s", i, asked, c.asked, got)
+		}
+	}
+}
+
+// Only a machine that runs without a circuit shows the No Power rule is on.
+func TestPowerFree(t *testing.T) {
+	m := func(class string, on bool, circuit any) []Obj {
+		pi := map[string]any{}
+		if circuit != nil {
+			pi["CircuitID"] = circuit
+		}
+		b, _ := json.Marshal([]any{map[string]any{"ClassName": class, "IsProducing": on, "PowerInfo": pi}})
+		var l []Obj
+		if err := json.Unmarshal(b, &l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	for _, c := range []struct {
+		l    []Obj
+		want bool
+	}{{m("Build_SmelterMk1_C", true, -1), true}, {m("Build_SmelterMk1_C", false, -1), false}, {m("Build_SmelterMk1_C", true, 0), false},
+		{m("Build_SmelterMk1_C", true, nil), false}, {m("Build_FrackingExtractor_C", true, -1), false}} {
+		if got := powerFree(nil, c.l); got != c.want {
+			t.Errorf("%+v: %v", c.l[0], got)
+		}
+	}
 }

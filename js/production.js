@@ -39,11 +39,12 @@ const Production = (() => {
   const isFluid = name => fluidSet.has(name);
   const unitOf = name => isFluid(name) ? "m³/min" : "/min";
 
+  // resource well extractors have no power plug: the pressurizer is what's powered
+  const plugged = m => !/FrackingExtractor/.test(m.ClassName);
   function machineStatus(m, machine) {
     if (!m.IsConfigured) return "norecipe";
     if (m.IsPaused) return "paused";
-    // resource well extractors have no power plug: the pressurizer is what's powered
-    if (!/FrackingExtractor/.test(m.ClassName) && (m.PowerInfo?.FuseTriggered || m.PowerInfo?.CircuitID === -1 || (!m.IsProducing && m.PowerInfo?.MaxPowerConsumed > 0 && m.PowerInfo.PowerConsumed === 0))) return "nopower";
+    if (plugged(m) && (m.PowerInfo?.FuseTriggered || (m.PowerInfo?.CircuitID === -1 && !Pop.powerFree) || (!m.IsProducing && m.PowerInfo?.MaxPowerConsumed > 0 && m.PowerInfo.PowerConsumed === 0))) return "nopower";
     if (m.IsProducing) return m.eff >= RUN_OK ? "running" : "partial";
     if (backedOutputs(machine).length) return "full";
     // between cycles while waiting for input: only "starved" if it has barely produced lately (productivity is a moving average)
@@ -155,6 +156,7 @@ const Production = (() => {
     const [fac, ext, gens, ps] = await Promise.all([getJSON("getFactory", maxAge), getJSON("getExtractor", maxAge),
       getJSON("getGenerators", maxAge).catch(() => []), getJSON("getProdStats", maxAge).catch(() => null)]);
     loadCycles();
+    Pop.powerFree = [...fac, ...ext].some(m => m.IsProducing && m.PowerInfo?.CircuitID === -1 && plugged(m));
     const ms = fac.map(m => fromMachine(m, false)).concat(ext.map(m => fromMachine(m, true)));
     const gs = gens.map(g => ({ ...g, status: Power.genStatus(g), out: Power.genOutput(g) }));
     return { machines: ms, items: aggregate(ms, gens, ps), gens: gs };

@@ -34,10 +34,13 @@ const Pop = {
   why: (cls, html) => `<div class="mp-why ${cls}">${html}</div>`,
   // how far short of the full rate: "−15/min (33%)"
   short: (cur, max, unit = "/min") => max > 0 ? ` <small>−${fmtRate(Math.max(0, max - cur))}${unit.startsWith("/") ? "" : " "}${unit.trim()} (${pct(Math.max(0, max - cur) / max * 100)})</small>` : "",
+  // powerFree: the No Power game rule is on, so what isn't wired up works too. FRM doesn't report the rule, but a machine that
+  // runs on no circuit gives it away (set by Production.snapshot)
+  powerFree: false,
   // no power: not wired up, or the grid's fuse blew (with what the grid wants vs what it can make), or (dead) the caller knows nothing reaches it
   powerWhy(pi, dead) {
     if (!pi) return "";
-    if (pi.CircuitID == null || pi.CircuitID < 0) return Pop.why("bad", "No power: not connected");
+    if (pi.CircuitID == null || pi.CircuitID < 0) return Pop.powerFree ? "" : Pop.why("bad", "No power: not connected");
     const g = PowerNet.gridOf(pi.CircuitID);
     if (!pi.FuseTriggered && !g?.FuseTriggered) return dead ? Pop.why("bad", "No power: nothing is reaching it from its grid") : "";
     const need = g?.PowerMaxConsumed || 0, cap = g?.PowerCapacity || g?.PowerProduction || 0;
@@ -615,7 +618,7 @@ const Hyper = {
   push(mv) {
     const keep = mv.opts.hypertubes;
     mv.setPoints("hents", this.entrances.filter(e => keep(e.n)).map(e => ({ id: e.id, x: e.x, y: e.y, z: e.z, net: e.n,
-      color: e.fuse || !e.mw ? "var(--bad)" : TUBE_COLOR, tip: () => entranceTip(e) })));
+      color: e.fuse || !e.mw && !Pop.powerFree ? "var(--bad)" : TUBE_COLOR, tip: () => entranceTip(e) })));
     mv.setPoints("hexits", this.networks.filter(n => keep(n.id)).flatMap(n => n.exits.map((x, i) => ({ id: `${n.id}:x${i}`, x: x.x, y: x.y, z: x.z, net: n.id,
       rot: x.heading - 90, tip: () => exitTip(x, n.id) }))));
   },
@@ -625,9 +628,9 @@ const launchAngle = p => p == null ? "–" : Math.abs(p) < 3 ? "level" : `${fmtN
 const tubeNet = id => { const n = Hyper.byId?.get(id); return !n ? "" : Pop.sec("Its network") + Pop.row("Tube length", tubeLen(n.len)) + Pop.row("Pieces", fmtNum(n.tubes)) +
   Pop.row("Entrances", fmtNum(n.ents.length)) + (n.juncs ? Pop.row("Junctions", fmtNum(n.juncs)) : "") + Pop.row("Open ends", fmtNum(n.exits.length)) +
   Pop.row("Height range", `${fmtNum(n.z0)} – ${fmtNum(n.z1)}${Pop.unit("m")}`); };
-const entranceTip = e => Pop.head("Hypertube Entrance", { id: shortId(e.id), sub: "launches you into the tube", status: e.fuse ? "Fuse tripped" : e.mw ? "Powered" : "No power",
-                                                        color: e.fuse || !e.mw ? "var(--bad)" : TUBE_COLOR }) +
-  (Pop.powerWhy({ CircuitID: e.circuit, FuseTriggered: e.fuse }) || (!e.mw ? Pop.why("bad", "No power") : "")) +
+const entranceTip = e => Pop.head("Hypertube Entrance", { id: shortId(e.id), sub: "launches you into the tube", status: e.fuse ? "Fuse tripped" : e.mw || Pop.powerFree ? "Powered" : "No power",
+                                                        color: e.fuse || !e.mw && !Pop.powerFree ? "var(--bad)" : TUBE_COLOR }) +
+  (Pop.powerWhy({ CircuitID: e.circuit, FuseTriggered: e.fuse }) || (!e.mw && !Pop.powerFree ? Pop.why("bad", "No power") : "")) +
   Pop.sec("Entrance") + Pop.row("Power", Pop.mw(e.mw, e.max)) + Pop.grid(e.circuit) + Pop.where(e) + tubeNet(e.n);
 const exitTip = (x, net) => Pop.head("Open Tube End", { sub: "rides shoot out here", status: launchAngle(x.pitch), color: TUBE_COLOR }) +
   Pop.sec("Launch") + Pop.row("Points", launchAngle(x.pitch)) + Pop.row("Facing", Pop.compass(x.heading)) + Pop.where(x) + tubeNet(net);
