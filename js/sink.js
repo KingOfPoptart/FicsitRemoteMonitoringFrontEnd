@@ -122,7 +122,7 @@ const SinkTab = (() => {
         <div class="tile"><div class="t-label">Next coupon</div><div class="t-val">${Sink.dur(next)}</div>
           <div class="t-sub">${bar(s.Percent, SINK_COLOR)}${fmtNum(s.PointsToCoupon)} points to go${cost ? ` of ${Sink.k(cost)}` : ""}</div></div>
         <div class="tile"><div class="t-label">Coupons to print</div><div class="t-val">${fmtNum(s.NumCoupon)}</div><div class="t-sub">print them at any AWESOME Sink</div></div>
-        <div class="tile click${sel || selItem ? "" : " on"}" data-act="all" title="Show every sink"><div class="t-label">AWESOME Sinks</div><div class="t-val">${rows.length || "–"}</div>
+        <div class="tile click" data-act="all" title="Show every sink"><div class="t-label">AWESOME Sinks</div><div class="t-val">${rows.length || "–"}</div>
           <div class="t-sub">${rows.length ? `${on} powered${idle ? ` · <span class="warn-text">${idle} with nothing coming in</span>` : ""}` : "tracing belts…"}</div></div>
         <div class="tile"><div class="t-label">Points so far</div><div class="t-val">${Sink.k(s.TotalPoints)}</div>
           <div class="t-sub">DNA: ${dnaAvg ? `${Sink.k(dnaAvg)}/min · ` : ""}${fmtNum(dna?.PointsToCoupon)} to the next coupon</div></div>`;
@@ -130,20 +130,21 @@ const SinkTab = (() => {
         (s.NumCoupon ? `<span class="stat" style="color:var(--ok)"><b>${fmtNum(s.NumCoupon)}</b>to print</span>` : "");
     }
     if (!data) return;
-    const selRow = sel && rows.find(r => r.id === sel);
-    const items = selRow ? selRow.items : Sink.byItem(rows);
+    const selRow = itemTable.rel && rows.find(r => r.id === itemTable.rel.sink);   // a sink was picked: what's fed to it (not a filter of the rows: its own share of each item)
+    if (itemTable.rel && !selRow) itemTable.relate();   // (that sink is gone)
+    const all = Sink.byItem(rows), items = selRow ? selRow.items : all;
     const tot = items.reduce((a, i) => a + i.ptsMin, 0);
     items.forEach(i => i.share = tot ? i.ptsMin / tot : 0);
     itemTable.render(items);
     $("skItemHint").innerHTML = !data.traced ? `<span class="warn-text">this FRM build doesn't say what belts connect to</span>`
-      : selRow ? `fed to <b>${esc(selRow.name)}</b> · <a href="#" data-act="all">show every sink</a>` : `${items.length} items into ${rows.length} sinks`;
+      : selRow ? `${items.length} of ${all.length} items` : `${items.length} items into ${rows.length} sinks`;
     $("skItemClear").disabled = !itemTable.hasFilters();
     sinkTable.render(rows);
-    $("skSinkCount").textContent = `${sinkTable.filtered.length} of ${rows.length}`;
+    $("skSinkCount").textContent = `${sinkTable.shown.length} of ${rows.length}`;
     $("skSinkClear").disabled = !sinkTable.hasFilters();
     const avg = Sink.avg(s);
-    $("skNote").innerHTML = tot && avg != null ? `The machines feeding the sinks make up to <b>${Sink.k(tot)}</b> points/min${selRow ? " for this sink" : ""}; ${selRow ? "all sinks together" : "the sinks"} actually take in <b>${Sink.k(avg)}</b>/min (10-minute average). ` +
-      `The difference goes elsewhere at splitters (marked ≤) — a sink on an overflow only gets what the rest of the factory doesn't use.` : "";
+    $("skNote").innerHTML = tot && avg != null ? `The machines feeding the sinks produce up to <b>${Sink.k(tot)}</b> points/min${selRow ? " for this sink" : ""}; ${selRow ? "all sinks together" : "the sinks"} actually take in <b>${Sink.k(avg)}</b>/min (10-minute average). ` +
+      `The difference goes elsewhere at splitters (marked ≤) — a sink on an overflow only gets what the rest of the factory doesn't consume.` : "";
   }
 
   function placeSinks() {
@@ -166,16 +167,26 @@ const SinkTab = (() => {
   function sinkTip(r) { return Sink.tip(r, r.name); }
   // the selected sink and the machines feeding it (or the selected item: the machines making it and the sinks it goes to) are ringed on
   // the map; the other sinks and machines fade (see fade below)
-  function emphasize() {
-    if (!map) return;
-    const r = sel && rows.find(x => x.id === sel), it = selItem && Sink.byItem(rows).find(i => i.item === selItem);
-    const em = new Map((it ? [...it.sinks] : r ? [r.id] : []).map(id => [id, it ? "#ffffff" : "#fa9549"]));   // the selected sink: orange, like anything selected
-    for (const src of it ? it.srcs : r ? r.feeds.map(f => f.src) : []) em.set(src, SINK_COLOR);
-    map.setEmphasis(em);
+  let preview = null;   // { sink } or { item }: the row under the mouse, ringed faintly as selecting it would
+  function rings(id, item) {
+    const r = id && rows.find(x => x.id === id), it = item && Sink.byItem(rows).find(i => i.item === item);
+    const em = new Map((it ? [...it.sinks] : r ? [r.id] : []).map(id => [id, it ? "var(--consume)" : "#fa9549"]));   // a sink: orange, like anything selected. An item's sinks consume it
+    for (const src of it ? it.srcs : r ? r.feeds.map(f => f.src) : []) em.set(src, "var(--produce)");
+    return em;
+  }
+  function emphasize() { if (map) map.setEmphasis(rings(sel, selItem), preview && rings(preview.sink, preview.item)); }
+  function setPreview(sink, item) {
+    const p = sink && sink !== sel ? { sink } : item && item !== selItem ? { item } : null;
+    if (p?.sink !== preview?.sink || p?.item !== preview?.item) { preview = p; emphasize(); }
   }
   // one thing is selected at a time: a sink, an item, or nothing
   function select(id, item = null) {
     sel = id; selItem = item;
+    // the other table lists what goes with it: what's fed to a sink, the sinks an item goes to
+    const r = id && rows.find(x => x.id === id);
+    if (r) itemTable.relate({ sink: id, test: () => true, html: `${icon("AWESOME Sink", "icon sm")}<b>${esc(r.name)}</b>` });
+    else if (item) sinkTable.relate({ test: x => x.items.some(i => i.item === item), html: `${icon(item, "icon sm")}<b>${esc(item)}</b>` });
+    else { itemTable.relate(); sinkTable.relate(); }
     render(); emphasize();
   }
   function pick(id, fromMap = false) {
@@ -194,10 +205,10 @@ const SinkTab = (() => {
         <div class="pcol">
           <section class="card sk-chart"><div class="card-head"><h2>Points per minute</h2><span class="hint" id="skChartHint"></span></div><div id="skChart"></div></section>
           <section class="card sk-items"><div class="card-head"><h2>What's being sunk</h2><span class="hint" id="skItemHint"></span>
-              <button class="b" id="skItemClear">Clear filters</button></div>
+              <button class="b clear" id="skItemClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="skItems"></div><p class="muted small sk-note" id="skNote"></p></section>
           <section class="card sk-sinks"><div class="card-head"><h2>Sinks</h2><span class="hint" id="skSinkCount"></span>
-              <button class="b" id="skSinkClear">Clear filters</button></div>
+              <button class="b clear" id="skSinkClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="skSinks"></div></section>
         </div>
       </div></div>
@@ -205,13 +216,13 @@ const SinkTab = (() => {
     chart = new LineChart($("skChart"), { height: 200, fill: true, unit: "pts/min", fmt: v => Sink.k(v), empty: "No readings yet." });
     itemTable = new DataTable($("skItems"), [
       { key: "item", label: "Item", minW: 170, val: r => r.item, filter: { value: r => r.item, noun: "items", label: v => icon(v, "icon sm") + esc(v) }, cell: r => itemCell(r.item) },
-      { key: "rate", label: "Made", num: true, minW: 74, title: "What the machines feeding the sinks make per minute now (some may go elsewhere at splitters)", val: r => r.rate,
+      { key: "rate", label: "Produced", num: true, minW: 74, title: "What the machines feeding the sinks produce per minute now (some may go elsewhere at splitters)", val: r => r.rate,
         cell: r => `${fmtRate(r.rate)}<span class="muted sub">/min</span>` },
       { key: "pts", label: "Points", num: true, minW: 66, title: "Sink points for one of this item", val: r => r.pts, cell: r => fmtNum(r.pts) },
-      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Made per minute × points. ≤ = a splitter on the way sends some of it elsewhere", val: r => r.ptsMin, cell: r => upTo(r.ptsMin, r.split) },
+      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Produced per minute × points. ≤ = a splitter on the way sends some of it elsewhere", val: r => r.ptsMin, cell: r => upTo(r.ptsMin, r.split) },
       { key: "share", label: "Share", num: true, fitContent: true, minW: 110, title: "Its part of the points the feeding machines could send", val: r => r.share,
         cell: r => `<span class="cell-split">${bar(r.share, SINK_COLOR)}<span>${pct(r.share * 100)}</span></span>` },
-      { key: "srcs", label: "Machines", num: true, minW: 74, title: "Machines making it, and the recipes they use", val: r => r.srcs.size,
+      { key: "srcs", label: "Machines", num: true, minW: 74, title: "Machines producing it, and the recipes they use", val: r => r.srcs.size,
         cell: r => `${r.srcs.size}<br><span class="muted sub">${esc([...r.recipes].join(", "))}</span>` },
       { key: "sinks", label: "Sinks", num: true, minW: 56, val: r => r.sinks.size, cell: r => r.sinks.size },
     ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.items", empty: "Nothing traced into the sinks.", onFilter: render,
@@ -219,7 +230,7 @@ const SinkTab = (() => {
     sinkTable = new DataTable($("skSinks"), [
       { key: "name", label: "Sink", minW: 170, val: r => r.name, filter: { text: r => r.name },
         cell: r => `<span class="with-icon">${r.items[0] ? icon(r.items[0].item, "icon sm") : ""}${esc(r.name)}</span>` },
-      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Up to: what the machines feeding it make × points", val: r => r.ptsMin,
+      { key: "ptsMin", label: "Pts/min", num: true, minW: 82, title: "Up to: what the machines feeding it produce × points", val: r => r.ptsMin,
         cell: r => r.ptsMin ? upTo(r.ptsMin, r.split) : `<span class="muted">–</span>` },
       { key: "feeds", label: "Fed by", minW: 200, val: r => r.items.map(i => i.item).join(", "),
         filter: { value: r => r.items.map(i => i.item), noun: "items", label: v => icon(v, "icon sm") + esc(v) },
@@ -242,12 +253,14 @@ const SinkTab = (() => {
       fade: p => !!map.emphasis && (p.layer === "sinks" || p.layer === "feeds") && !map.emphasis.has(p.id),
       onClick: p => { if (!p) { if (sel || selItem) select(null); return; }   // empty map
         const s = p.layer === "sinks" ? p.id : p.sinks?.has(sel) ? sel : [...(p.sinks || [])][0]; if (s) pick(s, true); return s; },
-      onHover: p => sinkTable.highlight(p && (r => r.id === p.id || p.sinks?.has(r.id))),
+      onHover: p => { sinkTable.highlight(p && (r => r.id === p.id || p.sinks?.has(r.id))); setPreview(p?.layer === "sinks" && p.id); },
     });
     onPick($("skSinks"), "tr[data-sink]", tr => pick(tr.dataset.sink));
     onPick($("skItems"), "tr[data-item]", tr => pickItem(tr.dataset.item));
-    $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); });
-    onLeave($("skSinks"), () => map.highlight(null));
+    $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); setPreview(tr?.dataset.sink); });
+    onLeave($("skSinks"), () => { map.highlight(null); setPreview(); });
+    $("skItems").addEventListener("mousemove", e => setPreview(null, e.target.closest("tr[data-item]")?.dataset.item));
+    onLeave($("skItems"), () => setPreview());
     $("skItemClear").addEventListener("click", () => itemTable.clearFilters());
     $("skSinkClear").addEventListener("click", () => sinkTable.clearFilters());
     root.addEventListener("click", e => {

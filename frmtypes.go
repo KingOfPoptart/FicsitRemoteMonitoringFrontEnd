@@ -39,12 +39,14 @@ func (p *PowerInfo) circuit() float64 {
 
 // Amount: an item stack, a production / consumption line, a prod-stats row or a freight platform.
 type Amount struct {
+	ID              string // a freight platform's
 	Name            string
 	ClassName       string
 	Amount          float64
 	CurrentProd     float64
 	MaxProd         float64
 	CurrentConsumed float64
+	MaxConsumed     float64
 	Type            string
 	Inventory       []Amount // freight platform contents (CargoInventory)
 }
@@ -68,8 +70,9 @@ type Obj struct {
 	FuelInventory       []Amount
 	Supplement          *Amount
 
-	Inventory      []Amount
-	CargoInventory []Amount
+	Inventory       []Amount
+	OutputInventory []Amount // a drone port's: what came in by drone, waiting for a belt
+	CargoInventory  []Amount
 
 	SplineData      []Vec
 	Location0       *Vec `json:"location0"`

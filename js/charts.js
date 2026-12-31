@@ -27,7 +27,7 @@ function settleWidths(ws, avail, dragIndex = -1) {
 // Segmented control (one choice per group, like radio buttons). opts = [{ v, label, n?, dot?, title? }];
 // each button carries data-g=group and data-v=value for the tab's click handler.
 const segControl = (group, opts, isOn) => `<div class="seg" role="radiogroup">${opts.map(o =>
-  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` title="${esc(o.title)}"` : ""}>` +
+  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` data-tip="${esc(o.title)}"` : ""}>` +
   `${o.dot ? `<i class="sw" style="background:${o.dot}"></i>` : ""}${o.label}${o.n != null ? ` <span class="n">${typeof o.n === "number" ? fmtNum(o.n) : o.n}</span>` : ""}</button>`).join("")}</div>`;
 
 // Bring a table row into view inside its scrolling box, centred. (scrollIntoView "nearest" can leave the row
@@ -121,15 +121,28 @@ function setSeg(el, html) {
   const t = document.createElement("template"); t.innerHTML = html.trim();
   const fresh = t.content.querySelectorAll("button"), old = el.querySelectorAll("button");
   const key = list => [...list].map(b => b.dataset.g + ":" + b.dataset.v).join("|");
-  if (!old.length || key(old) !== key(fresh)) { el.innerHTML = html; return; }
-  fresh.forEach((b, i) => {
+  if (!old.length || key(old) !== key(fresh)) el.innerHTML = html;
+  else fresh.forEach((b, i) => {
     const o = old[i];
     if (o.className !== b.className) o.className = b.className;
     o.setAttribute("aria-checked", b.getAttribute("aria-checked"));
-    if (o.title !== b.title) o.title = b.title;
+    if (o.dataset.tip !== b.dataset.tip) o.dataset.tip = b.dataset.tip || "";
     if (o.innerHTML !== b.innerHTML) o.innerHTML = b.innerHTML;
   });
+  segArrow(el.querySelector(".seg"));
 }
+// A seg control with more than fits scrolls sideways (the Power tab's grids). When that leaves the chosen one out of sight, an arrow at
+// that edge points to it, as the maps' edge arrows do for what's off the map, and a click on the arrow brings it to the middle
+// (as far as the control scrolls). Returns where the control would scroll to for that.
+function segArrow(seg) {
+  const box = seg?.parentNode, on = seg?.querySelector("button.on"); if (!box || box.children.length > 1) return 0;   // (the arrow is drawn on what holds the control alone)
+  const s = seg.getBoundingClientRect(), b = on?.getBoundingClientRect(), mid = b ? b.left + b.width / 2 : s.left;
+  box.classList.toggle("seg-left", s.width > 0 && mid < s.left); box.classList.toggle("seg-right", s.width > 0 && mid > s.right);
+  return seg.scrollLeft + mid - (s.left + s.width / 2);
+}
+document.addEventListener("scroll", e => { if (e.target.classList?.contains("seg")) segArrow(e.target); }, true);
+addEventListener("resize", () => document.querySelectorAll(".seg").forEach(segArrow));
+document.addEventListener("click", e => { if (e.target.matches?.(".seg-left, .seg-right")) { const seg = e.target.firstElementChild; seg.scrollTo({ left: segArrow(seg), behavior: "smooth" }); } });
 
 // Place a dropdown panel under its button, or above it when there isn't room below; the list scrolls if neither fits.
 function placePopover(pop, btn) {
@@ -340,13 +353,19 @@ function hbars(el, rows, { color = "var(--s1)", capColor = "var(--s1-dim)" } = {
 
 // ---- shared small helpers for the new tabs ----------------------------------------------------
 const iconSlug = name => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const WARN = `<b class="warn-text">⚠</b>`;   // the mark on what needs a look
 const icon = (name, cls = "icon") => name ? `<img class="${cls}" src="/img/icons/${iconSlug(name)}.png?v=2" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : "";
 const pct = v => v == null || isNaN(v) ? "–" : `${Math.round(v)}%`;
 const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || "var(--accent)"}"></i></span>`;
 
+// a search box's ×: shown while something is typed in it, emptying it on a click (index.html)
+const CLEAR_X = `<button class="x" aria-label="Clear this search" data-tip="Clear this search">×</button>`;
+
 // sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
-//           filter? }] — a filter row under the headers:
+//           tip?(row) -> html, hide?(rows) -> bool, filter? }] — title and tip show in the hover popup, over the header
+// and over a cell; a column with hide() is left out while that's true (one the game doesn't report yet, say).
+// A filter row under the headers:
 //   filter: { text: row => string, placeholder? }                         search box (all words must match)
 //   filter: { value: row => string | string[], all?: () => [{ value, label?, group? }], label?: value => html, noun? }
 //           multi-select dropdown; `all` lists every possible value (ones no row has are greyed out), otherwise the
@@ -361,9 +380,10 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // rows. Rows that aren't shown can't be found with querySelector: use reveal() to scroll to one.
 // key(row): what makes it the same row after a refresh. isSel(row): the selected one, which keeps its place on screen
 // when a refresh moves rows around it. highlight(pred) lights rows up (hovering the map) until the next call.
+// filtered: the rows the column filters leave (what the maps show). shown: those the table lists (see relate).
 class DataTable {
   constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, onFilter, virtual = false, key = r => r.id, isSel = () => false } = {}) {
-    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
+    Object.assign(this, { el, cols, all: cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
     if (virtual) el.addEventListener("scroll", () => {
       if (!this.vRaf) this.vRaf = requestAnimationFrame(() => { this.vRaf = 0; this.renderWindow(false); });
     }, { passive: true });
@@ -373,7 +393,7 @@ class DataTable {
     this.widths = load(storeKey && storeKey + ".w") || {};
     this.auto = {}; this.measured = false; this.justResized = false;
     el.innerHTML = `<table class="dt"><colgroup></colgroup><thead><tr class="sort-row"></tr></thead><tbody></tbody></table>`;
-    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup");
+    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup"); this.table.dt = this;
     this.head = el.querySelector("thead tr"); this.body = el.querySelector("tbody");
     this.f = load(storeKey && storeKey + ".f") || {};   // column filters: key -> text or [values]
     if (cols.some(c => c.filter)) this.buildFilters();
@@ -409,7 +429,7 @@ class DataTable {
       if (!c.filter) continue;
       if (c.filter.text) {
         const inp = document.createElement("input"); inp.className = "f-input"; inp.placeholder = c.filter.placeholder || "search";
-        inp.value = this.fget(c) || ""; th.appendChild(inp);
+        inp.value = this.fget(c) || ""; th.appendChild(inp); th.insertAdjacentHTML("beforeend", CLEAR_X);
         inp.addEventListener("input", () => { this.fset(c, inp.value); this.filtersChanged(); });
         c._input = inp;
       } else {
@@ -432,9 +452,9 @@ class DataTable {
   fset(c, v) { if (c.filter.set) c.filter.set(v); else this.f[c.key] = v; }
   // set a column's filter from outside (a tile, a toolbar button…)
   setFilter(key, v) { const c = this.cols.find(x => x.key === key); this.fset(c, v); if (c._input) c._input.value = v || ""; this.filtersChanged(); }
-  filtersChanged() {
+  filtersChanged(hold = false) {
     try { this.storeKey && localStorage.setItem(this.storeKey + ".f", JSON.stringify(this.f)); } catch {}
-    this.render(this.rows, false); this.onFilter && this.onFilter();
+    this.render(this.rows, hold); this.onFilter && this.onFilter();
   }
   // does a row pass every column filter (except `skip`, used to count a dropdown's own options)?
   // The selected row always does: what's selected has its row, whatever the filters
@@ -446,10 +466,31 @@ class DataTable {
     return this.f[c.key + "Mode"] === "all" ? f.every(x => vs.includes(x)) : f.some(x => vs.includes(x));
   }
   get filtered() { return (this.rows || []).filter(r => this.passes(r)); }
-  hasFilters() { return this.cols.some(c => { if (!c.filter) return false; const v = this.fget(c); return Array.isArray(v) ? v.length : v; }); }
+  // The selection filter: what's selected elsewhere on the tab (in its other table, say) lists only the rows that go with it
+  // here. relate({ html, test(row) }) sets it (null: none) and the card's head names it: html (an icon and a name), with
+  // an × that drops it, as Clear filters does (the selected row keeping its place). It's the tab's to set when the selection changes, so it stays while a row
+  // of this table is picked: the rows don't jump away from under a click. The maps don't follow it (see filtered).
+  relate(rel) {
+    if (rel && !this.rows?.some(r => this.isSel(r))) this.el.scrollTop = 0;   // a new list: from its top
+    this.rel = rel || null;
+    const head = this.el.closest(".card")?.querySelector(".card-head"); if (!head) return;
+    if (!this.chip) {
+      this.chip = head.insertBefore(Object.assign(document.createElement("span"), { className: "rel-chip" }), head.querySelector(".b"));
+      this.chip.addEventListener("click", e => { if (e.target.closest(".x")) { this.rel = null; this.filtersChanged(true); } });   // (the selected row stays where it is as the rest come back)
+    }
+    this.chipped();
+  }
+  chipped() {   // (its text may count rows, so it's kept up to date)
+    const html = this.rel ? `<span class="rel-name">${typeof this.rel.html === "function" ? this.rel.html() : this.rel.html}</span><button class="x" aria-label="Remove this filter" data-tip="Show all rows again">×</button>` : "";
+    if (this.chip && this.chip.html !== html) this.chip.innerHTML = this.chip.html = html;
+  }
+  listed(r) { return this.passes(r) && (!this.rel || this.isSel(r) || !!this.rel.test(r)); }
+  get shown() { return (this.rows || []).filter(r => this.listed(r)); }   // the rows in the table: filtered, and the selection filter
+  hasFilters() { return !!this.rel || this.cols.some(c => { if (!c.filter) return false; const v = this.fget(c); return Array.isArray(v) ? v.length : v; }); }
   clearFilters() {
     for (const c of this.cols) if (c.filter) { this.fset(c, c.filter.text ? "" : []); delete this.f[c.key + "Mode"]; if (c._input) c._input.value = ""; }
-    this.filtersChanged();
+    const listed = !!this.rel; this.rel = null;
+    this.filtersChanged(listed);
   }
   saveWidths() { try { this.storeKey && localStorage.setItem(this.storeKey + ".w", JSON.stringify(this.widths)); } catch {} }
   // natural (unwrapped) header+content widths, measured once there are rows and the table is visible
@@ -497,15 +538,21 @@ class DataTable {
   }
   render(rows, hold = true) {   // hold: keep the selected row where it is on screen (not when sorting or filtering)
     this.rows = rows;
+    const cols = this.all.filter(c => !c.hide?.(rows));
+    if (cols.length !== this.cols.length) {   // a column came or went
+      this.cols = cols; this.measured = false;
+      [...this.filterRow?.children || []].forEach((th, i) => { th.hidden = !cols.includes(this.all[i]); });
+    }
     // not on screen (its tab isn't shown): it keeps what it shows, and its place, until it is again (see the ResizeObserver)
     if (this.sorted && !this.el.getClientRects().length) return void (this.late = hold ? this.late || 1 : 2);
     this.late = 0;
     const was = hold && [...this.body.children].find(tr => tr.row && this.isSel(tr.row) && this.inView(tr));
     const heldAt = was && was.offsetTop - this.el.scrollTop, heldKey = was && this.key(was.row);
-    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
+    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
-    const sorted = rows.filter(r => this.passes(r)).sort((a, b) => {
+    this.chipped();
+    const sorted = rows.filter(r => this.listed(r)).sort((a, b) => {
       const va = col.val(a), vb = col.val(b);
       const r = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true });
       return r * this.sort.dir || String(a.id ?? "").localeCompare(String(b.id ?? ""), undefined, { numeric: true });
@@ -516,7 +563,7 @@ class DataTable {
       this.renderWindow(true, i >= 0 ? { i, y: heldAt } : hold ? this.topRow() : null);
     } else {
       this.vRange = null;
-      setRows(this.body, sorted.length ? sorted.map(r => this.keyed(r)) : [{ key: "\0none", html: `<tr><td colspan="${this.cols.length}" class="muted">${this.empty}</td></tr>` }]);
+      setRows(this.body, sorted.length ? sorted.map(r => this.keyed(r)) : [{ key: "\0none", html: `<tr><td colspan="${this.cols.length}" class="muted">${this.rel && rows.some(r => this.passes(r)) ? "Nothing here goes with what's selected." : this.empty}</td></tr>` }]);
     }
     this.highlight(this.lit);
     if (!this.measured && rows.length && this.el.clientWidth) this.measure();
@@ -618,7 +665,7 @@ class MultiSelect {
   }
   open() {
     this.q = "";
-    this.pop.innerHTML = `<input class="f-input pop-search" placeholder="${esc(this.search)}">${this.modes ? `<div class="pop-mode">${this.modes}
+    this.pop.innerHTML = `<input class="f-input pop-search" placeholder="${esc(this.search)}">${CLEAR_X}${this.modes ? `<div class="pop-mode">${this.modes}
       ${["any", "all"].map(m => `<label><input type="radio" name="pm" value="${m}"${(this.mode() || "any") === m ? " checked" : ""}>${m}</label>`).join("")} selected</div>` : ""}<div class="pop-list"></div>
       <div class="pop-foot"><button data-act="clear">Clear</button><button data-act="done">Done</button></div>`;
     this.pop.classList.add("open");

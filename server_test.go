@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,12 +52,154 @@ func TestTier(t *testing.T) {
 	}
 }
 
+// A belt network carries what the buildings feeding it make, not what the ones it feeds make.
+func TestBeltItems(t *testing.T) {
+	belt := func(id, from, to string) Obj {
+		return Obj{ID: id, Name: "Conveyor Belt Mk.1", Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: &from, ConnectedTo1: &to}
+	}
+	segs := []Obj{belt("b1", "smelter1", "merger"), belt("b2", "smelter2", "merger"), belt("b3", "merger", "constructor"), belt("b4", "constructor", "")}
+	buildings := []building{{'p', "Smelter", "smelter1", box{}}, {'p', "Smelter", "smelter2", box{}}, {'p', "Constructor", "constructor", box{}}}
+	gives := map[string][]string{"smelter1": {"Iron Ingot"}, "smelter2": {"Copper Ingot", "Iron Ingot"}, "constructor": {"Iron Rod"}}
+	// and its machines' rates are what they make of that at its start and take of it at its end
+	rates := map[string]map[string][4]float64{"smelter1": {"Iron Ingot": {20, 30, 0, 0}, "Iron Ore": {0, 0, 20, 30}}, "smelter2": {"Iron Ingot": {5, 30, 0, 0}},
+		"constructor": {"Iron Rod": {10, 15, 0, 0}, "Iron Ingot": {10, 15, 0, 0}, "Copper Ingot": {0, 0, 4, 8}, "Wire": {0, 0, 9, 9}}}
+	_, _, nets := networks("belt", segs, []Obj{{ID: "merger"}}, buildings, nil, gives, rates)
+	if len(nets) != 2 || !slices.Equal(nets[0].Items, []string{"Iron Ingot", "Copper Ingot"}) || !slices.Equal(nets[1].Items, []string{"Iron Rod"}) {
+		t.Fatalf("belt items: %+v", nets)
+	}
+	type flows = map[string]map[string]*[3]float64 // item -> kind of machine -> now, at most, how many
+	want := func(what string, got, want flows) {
+		if !reflect.DeepEqual(got, want) {
+			g, _ := json.Marshal(got)
+			w, _ := json.Marshal(want)
+			t.Errorf("%s: %s, want %s", what, g, w)
+		}
+	}
+	want("belt producers", nets[0].Prod, flows{"Iron Ingot": {"Smelter": {25, 60, 2}}})
+	want("belt consumers", nets[0].Cons, flows{"Copper Ingot": {"Constructor": {4, 8, 1}}})
+	want("second belt producers", nets[1].Prod, flows{"Iron Rod": {"Constructor": {10, 15, 1}}})
+	want("second belt consumers", nets[1].Cons, nil)
+	// storage, stations and sinks have no rate: a network says which kinds put things on it and which it takes them to
+	segs = []Obj{belt("b1", "box", "splitter"), belt("b2", "splitter", "sink"), belt("b3", "splitter", "constructor")}
+	buildings = append(buildings, building{'o', "Storage Container", "box", box{}}, building{'o', "AWESOME Sink", "sink", box{}})
+	_, _, nets = networks("belt", segs, []Obj{{ID: "splitter"}}, buildings, nil, map[string][]string{"box": {"Wood"}}, nil)
+	if len(nets) != 1 || !slices.Equal(nets[0].From, []string{"Storage Container"}) || !slices.Equal(nets[0].To, []string{"AWESOME Sink"}) {
+		t.Fatalf("belt ends: %+v", nets)
+	}
+	// a pipe has no direction: its machines make or take the fluid in it
+	pipe := Obj{ID: "p", Name: "Pipeline Mk.1", Fluid: "Water", Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: ptr("constructor"), ConnectedTo1: ptr("smelter1")}
+	rates = map[string]map[string][4]float64{"smelter1": {"Water": {50, 120, 0, 0}, "Fuel": {1, 1, 1, 1}}, "constructor": {"Water": {0, 0, 45, 90}}}
+	if _, _, nets = networks("pipe", []Obj{pipe}, nil, buildings, nil, nil, rates); len(nets) != 1 {
+		t.Fatalf("pipe networks: %+v", nets)
+	}
+	want("pipe producers", nets[0].Prod, flows{"Water": {"Smelter": {50, 120, 1}}})
+	want("pipe consumers", nets[0].Cons, flows{"Water": {"Constructor": {45, 90, 1}}})
+	pipe.ConnectedTo1 = ptr("box") // a pipe flows either way: a buffer on it may give or take
+	if _, _, nets = networks("pipe", []Obj{pipe}, nil, buildings, nil, nil, rates); len(nets) != 1 || !slices.Equal(nets[0].From, []string{"Storage Container"}) || !slices.Equal(nets[0].To, nets[0].From) {
+		t.Fatalf("pipe ends: %+v", nets)
+	}
+}
+
 func TestAcceptsGzip(t *testing.T) {
 	for h, want := range map[string]bool{"gzip, deflate, br": true, "br": false, "gzip;q=0": false, "gzip;q=0.5": true, "": false, "deflate, GZIP": true} {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Header.Set("Accept-Encoding", h)
 		if got := acceptsGzip(r); got != want {
 			t.Errorf("%q: %v, want %v", h, got, want)
+		}
+	}
+}
+
+// a bottleneck is a piece slower than another whose whole load it carries: not after a splitter, nor before a merger
+func TestBottleneck(t *testing.T) {
+	joiners := []Obj{{ID: "split", Name: "Conveyor Splitter"}, {ID: "split2", Name: "Smart Splitter"}, {ID: "merge", Name: "Conveyor Merger"},
+		{ID: "cross", Name: "Pipeline Junction"}, {ID: "cross2", Name: "Pipeline T-Junction"}, {ID: "pump", Name: "Pipeline Pump Mk.2"}}
+	mk := func(name string) func(n, id, from, to string) Obj {
+		return func(n, id, from, to string) Obj {
+			return Obj{ID: id, Name: name + n, Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: &from, ConnectedTo1: &to}
+		}
+	}
+	b, p := mk("Conveyor Belt Mk."), mk("Pipeline Mk.")
+	for _, c := range []struct {
+		name, kind string
+		want       float64
+		segs       []Obj
+	}{
+		{"manifold", "belt", 0, []Obj{b("6", "in", "", "split"), b("6", "on", "split", ""), b("1", "stub", "split", "machine")}},
+		{"its last splitter", "belt", 0, []Obj{b("6", "in", "", "split"), b("1", "stub", "split", "machine")}},
+		{"slow trunk", "belt", 480, []Obj{b("6", "in", "", "split"), b("1", "stub", "split", "machine"), b("4", "mid", "split", "split2"), b("6", "on", "split2", "")}},
+		{"slow before a splitter", "belt", 120, []Obj{b("2", "in", "machine", "split"), b("4", "on", "split", "")}},
+		{"slow lift", "belt", 120, []Obj{b("5", "a", "", "lift"), mk("Conveyor Lift Mk.")("2", "lift", "a", "c"), b("5", "c", "lift", "")}},
+		{"slow end", "belt", 270, []Obj{b("5", "a", "", "z"), b("3", "z", "a", "")}},
+		{"slow start", "belt", 270, []Obj{b("3", "a", "", "z"), b("5", "z", "a", "")}},
+		{"merging onto a trunk", "belt", 0, []Obj{b("1", "stub", "machine", "merge"), b("4", "in", "", "merge"), b("5", "on", "merge", "")}},
+		{"slow after a merger", "belt", 480, []Obj{b("1", "stub", "machine", "merge"), b("5", "in", "", "merge"), b("4", "on", "merge", "")}},
+		{"load balancer", "belt", 0, []Obj{b("5", "in", "", "split"), b("3", "l", "split", "merge"), b("3", "r", "split", "merge"), b("5", "on", "merge", "")}},
+		{"slow in a balancer's branch", "belt", 270, []Obj{b("5", "in", "", "split"), b("5", "l", "split", "l2"), b("3", "l2", "l", "merge"), b("5", "r", "split", "merge"), b("5", "on", "merge", "")}},
+		{"slow pipe", "pipe", 300, []Obj{p("2", "a", "", "z"), p("1", "z", "c", "a"), p("2", "c", "", "z")}},
+		{"slow pipe past a pump", "pipe", 300, []Obj{p("2", "a", "", "pump"), p("1", "z", "machine", "pump")}},
+		{"pipe manifold", "pipe", 0, []Obj{p("2", "in", "", "cross"), p("2", "on", "cross", ""), p("1", "stub", "machine", "cross")}},
+		{"slow pipe trunk", "pipe", 300, []Obj{p("2", "in", "", "cross"), p("1", "mid", "cross2", "cross"), p("2", "on", "cross2", "")}},
+	} {
+		_, _, nets := networks(c.kind, c.segs, joiners, nil, nil, nil, nil)
+		got := 0.0
+		if len(nets) == 1 && nets[0].Cap != nil {
+			got = *nets[0].Cap
+		}
+		if len(nets) != 1 || got != c.want {
+			t.Errorf("%s: %d networks, bottleneck %v, want %v", c.name, len(nets), got, c.want)
+		}
+	}
+	// … or a belt that carries less than the machines before it can make or the ones after it can take
+	buildings := []building{{'p', "Miner Mk.3", "miner", box{}}, {'o', "Storage Container", "store", box{}}, {'p', "Smelter", "s1", box{}}, {'p', "Smelter", "s2", box{}}, {'p', "Smelter", "s3", box{}}, {'p', "Smelter", "small", box{}}}
+	gives := map[string][]string{"miner": {"Ore"}, "store": {"Ore"}}
+	takes := map[string][4]float64{"Ore": {0, 0, 300, 300}}
+	rates := map[string]map[string][4]float64{"miner": {"Ore": {480, 480, 0, 0}}, "s1": takes, "s2": takes, "s3": takes, "small": {"Ore": {0, 0, 100, 100}}}
+	manifold := func(from string) []Obj {
+		return []Obj{b("5", "in", from, "split"), b("1", "stub1", "split", "s1"), b("5", "on", "split", "split2"), b("1", "stub2", "split2", "s2"), b("1", "stub3", "split2", "s3")}
+	}
+	for _, c := range []struct {
+		name string
+		want [][2]float64 // per piece: the machines before it make, the ones after it take
+		segs []Obj
+	}{
+		{"miner into storage", [][2]float64{{480, 0}}, []Obj{b("3", "a", "miner", "store")}},
+		{"miner into a machine that takes less", [][2]float64{{0, 0}}, []Obj{b("3", "a", "miner", "small")}},
+		{"storage into a machine", [][2]float64{{0, 300}}, []Obj{b("3", "a", "store", "s1")}},
+		{"manifold from storage", [][2]float64{{0, 900}, {0, 300}, {0, 0}, {0, 300}, {0, 300}}, manifold("store")},
+		{"manifold from a miner", [][2]float64{{0, 0}, {0, 300}, {0, 0}, {0, 300}, {0, 300}}, manifold("miner")},
+		{"merging onto a trunk", [][2]float64{{480, 0}, {0, 0}, {0, 0}}, []Obj{b("1", "stub", "miner", "merge"), b("5", "in", "store", "merge"), b("5", "on", "merge", "s1")}},
+	} {
+		out, _, _ := networks("belt", c.segs, joiners, buildings, nil, gives, rates)
+		for i, s := range out {
+			if got := [2]float64{s.Mk, s.Tk}; len(out) != len(c.want) || got != c.want[i] || s.BN != (got != [2]float64{}) {
+				t.Errorf("%s: %s: makes, takes %v (bottleneck %v), want %v", c.name, c.segs[i].ID, got, s.BN, c.want[i])
+			}
+		}
+	}
+	// … or a pipe that carries less than has to get through it, where there is no way around it
+	buildings = []building{{'p', "Oil Extractor", "well", box{}}, {'p', "Refinery", "r1", box{}}, {'p', "Refinery", "r2", box{}}, {'o', "Fluid Buffer", "tank", box{}}}
+	rates = map[string]map[string][4]float64{"well": {"Oil": {600, 600, 0, 0}}, "r1": {"Oil": {0, 0, 300, 300}}, "r2": {"Oil": {0, 0, 300, 300}}}
+	oil := func(o Obj) Obj { o.Fluid = "Oil"; return o }
+	for _, c := range []struct {
+		name string
+		want []float64 // per piece: what has to get through it, if that is more than it carries
+		segs []Obj
+	}{
+		{"extractor into two refineries", []float64{600, 0, 0}, []Obj{p("1", "in", "well", "cross"), p("1", "a", "cross", "r1"), p("1", "b", "cross", "r2")}},
+		{"big enough", []float64{0, 0, 0}, []Obj{p("2", "in", "well", "cross"), p("1", "a", "cross", "r1"), p("1", "b", "cross", "r2")}},
+		{"two pipes side by side", []float64{0, 0, 0, 0, 0}, []Obj{p("2", "in", "well", "cross"), p("1", "l", "cross", "cross2"), p("1", "r", "cross", "cross2"), p("1", "a", "cross2", "r1"), p("1", "b", "cross2", "r2")}},
+		{"extractor into a buffer", []float64{0}, []Obj{p("1", "in", "well", "tank")}},
+		{"refinery beside the extractor", []float64{0, 0, 0}, []Obj{p("2", "in", "well", "cross"), p("1", "a", "cross", "r1"), p("1", "on", "cross", "r2")}},
+	} {
+		for i := range c.segs {
+			c.segs[i] = oil(c.segs[i])
+		}
+		out, _, _ := networks("pipe", c.segs, joiners, buildings, nil, nil, rates)
+		for i, s := range out {
+			if len(out) != len(c.want) || s.Mk != c.want[i] || s.Mk > 0 && !s.BN {
+				t.Errorf("%s: %s: %v has to get through (bottleneck %v), want %v", c.name, c.segs[i].ID, s.Mk, s.BN, c.want[i])
+			}
 		}
 	}
 }

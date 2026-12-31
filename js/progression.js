@@ -103,12 +103,12 @@ const Progression = (() => {
 
   const rateOf = name => (data.getProdStats || []).find(p => p.Name === name)?.CurrentProd || 0;
   const stockOf = name => ((data.getWorldInv || []).find(p => p.Name === name)?.Amount || 0) + ((data.getCloudInv || []).find(p => p.Name === name)?.Amount || 0);
-  // one row per required part: delivered / total, what the factory makes per minute, what's in storage, time to finish
+  // one row per required part: delivered / total, what the factory produces per minute, what's in storage, time to finish
   const costRows = parts => `<div class="cost">${parts.map(p => {
     const rate = rateOf(p.name), stock = stockOf(p.name), need = Math.max(0, p.left - stock);
     return `<div class="cost-row"><span class="with-icon">${icon(p.name)}<span>${esc(p.name)}<br><span class="muted sub">${fmtNum(p.done)} / ${fmtNum(p.total)} delivered</span></span></span>
       ${bar(p.done / Math.max(1, p.total), p.left ? "var(--s1)" : "var(--ok)")}
-      <span class="cost-meta">${p.left ? `<b>${fmtNum(p.left)}</b> to go<br><span class="muted sub">${stock ? `${fmtNum(stock)} in storage · ` : ""}${rate ? `making ${fmtRate(rate)}/min · ${need ? fmtDur(need / rate) : "enough stored"}` : need ? "not being made" : "enough stored"}</span>` : `<span style="color:var(--ok)">✓ done</span>`}</span></div>`;
+      <span class="cost-meta">${p.left ? `<b>${fmtNum(p.left)}</b> to go<br><span class="muted sub">${stock ? `${fmtNum(stock)} in storage · ` : ""}${rate ? `producing ${fmtRate(rate)}/min · ${need ? fmtDur(need / rate) : "enough stored"}` : need ? "not being produced" : "enough stored"}</span>` : `<span style="color:var(--ok)">✓ done</span>`}</span></div>`;
   }).join("")}</div>`;
 
   function renderElevator() {
@@ -260,7 +260,7 @@ const Progression = (() => {
     emphasize();
     // frame the map once the collectibles and nodes have loaded (players arrive first and would otherwise set the zoom)
     if (!framed && data.getArtifacts && data.getResourceNode) { framed = true; map.autoFit(() => ui.node.length ? map.fitEmphasis() : map.fit()); }
-    $("pgNodeFilter").innerHTML = ui.node.length ? `Selected: <b>${ui.node.map(esc).join(", ")}</b> <button class="b" data-clear-node>Clear</button>` : "click to select; Ctrl/Cmd-click or use checkboxes for multiple";
+    $("pgNodeFilter").innerHTML = ui.node.length ? `Selected: <b>${ui.node.map(esc).join(", ")}</b> <button class="b clear" data-clear-node>Clear</button>` : "click to select; Ctrl/Cmd-click or use checkboxes for multiple";
   }
 
   function render() {
@@ -284,7 +284,7 @@ const Progression = (() => {
     root.innerHTML = `<div class="mt-left">
       <div class="pgrid">
         <div class="pcol">
-          <section class="card g-elev"><div class="card-head"><h2>Space Elevator</h2><span class="hint">parts delivered, what the factory makes, time to finish</span></div><div class="card-body" id="pgElevator"></div></section>
+          <section class="card g-elev"><div class="card-head"><h2>Space Elevator</h2><span class="hint">parts delivered, what the factory produces, time to finish</span></div><div class="card-body" id="pgElevator"></div></section>
           <section class="card g-hub"><div class="card-head"><h2>HUB milestone</h2><span class="hint">selected in the HUB terminal</span></div><div class="card-body" id="pgHub"></div></section>
           <section class="card g-other"><div class="card-head"><h2>Research &amp; unlocks</h2></div><div class="card-body" id="pgOther"></div></section>
         </div>

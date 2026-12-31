@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -167,11 +168,20 @@ type logiNet struct {
 	W       bool        `json:"w"`
 	Touches ordered     `json:"touches"`
 	St      []string    `json:"st"`
-	Cap     *float64    `json:"cap"`
-	Box     [4]int64    `json:"box"`
-	HL      string      `json:"hl,omitempty"`
-	x0, y0  float64
-	x1, y1  float64
+	Items   []string    `json:"items,omitempty"` // belts: what is put on it, most sources first
+	// what it carries -> kind of machine at its ends -> what those make of it (its producers) or take of it (its
+	// consumers): now and at most, per minute, then how many of them. From, To: the kinds of storage, station and sink
+	// (they have no rate) that put things on it, and that it takes them to
+	Prod   map[string]map[string]*[3]float64 `json:"prod,omitempty"`
+	Cons   map[string]map[string]*[3]float64 `json:"cons,omitempty"`
+	From   []string                          `json:"from,omitempty"`
+	To     []string                          `json:"to,omitempty"`
+	Cap    *float64                          `json:"cap"`
+	Box    [4]int64                          `json:"box"`
+	HL     string                            `json:"hl,omitempty"`
+	x0, y0 float64
+	x1, y1 float64
+	top    int // its fastest tier
 }
 
 type logiSeg struct {
@@ -180,6 +190,9 @@ type logiSeg struct {
 	P   bool       `json:"p"`
 	W   bool       `json:"w"`
 	N   string     `json:"n"`
+	BN  bool       `json:"bn,omitempty"` // a bottleneck: slower than a piece whose whole load it carries
+	Mk  float64    `json:"mk,omitempty"` // … or than what the machines before it can make (a pipe: than has to get through it), per minute
+	Tk  float64    `json:"tk,omitempty"` // … or than what the machines after it can take
 	ID  string     `json:"id,omitempty"` // pipes only
 	// pipes, with head lift data (FRM PR #320): top height, fill, flow, fluid, run, height needed, head lift problem
 	Z  *float64 `json:"z,omitempty"`
@@ -201,21 +214,42 @@ type logiLift struct {
 	P  bool    `json:"p"`
 	W  bool    `json:"w"`
 	N  string  `json:"n"`
+	BN bool    `json:"bn,omitempty"`
+	Mk float64 `json:"mk,omitempty"`
+	Tk float64 `json:"tk,omitempty"`
 }
 
 // networks: segs: belts (conveyor lifts included: they're belt pieces that go up) or pipes; joiners: splitters /
 // mergers or junctions / pumps / valves; storage: IDs of storage buildings, listed per network as "st" so the page can
-// link a network to its storage. Segments without both end locations are skipped.
-func networks(kind string, segs []Obj, joiners []Obj, buildings []building, storage map[string]bool) ([]logiSeg, []logiLift, []*logiNet) {
+// link a network to its storage. Segments without both end locations are skipped. gives: building ID -> the items it
+// puts on a belt. FRM doesn't say what is on a belt, so a network's items are those of the buildings feeding it.
+// rates: building ID -> item or fluid -> what it makes now, makes at most, takes now, takes at most (per minute).
+func networks(kind string, segs []Obj, joiners []Obj, buildings []building, storage map[string]bool, gives map[string][]string, rates map[string]map[string][4]float64) ([]logiSeg, []logiLift, []*logiNet) {
 	segs = withEnds(segs)
 	uf := newUnionFind(len(segs))
-	touch := map[int]map[tag]bool{} // network root -> buildings at its ends
-	addTouch := func(i int, t tag) {
+	touch := map[int]map[tag]int{}      // network root -> buildings at its ends: 1 = feeding it, 2 = fed by it
+	carried := map[int]map[string]int{} // network root -> items put on it: how many buildings do (pipes: the fluid in them)
+	at := make([][]string, 2*len(segs)) // piece end (2 x piece + end) -> the buildings there
+	addTouch := func(i int, t tag, in bool) {
 		r := uf.find(i)
 		if touch[r] == nil {
-			touch[r] = map[tag]bool{}
+			touch[r], carried[r] = map[tag]int{}, map[string]int{}
 		}
-		touch[r][t] = true
+		side := 2
+		if in { // items go from end 0 to end 1: this building's come in here
+			side = 1
+			for _, item := range gives[t.id] {
+				carried[r][item]++
+			}
+		}
+		touch[r][t] |= side
+		at[2*i+side-1] = append(at[2*i+side-1], t.id)
+	}
+	joint := newUnionFind(2 * len(segs)) // piece ends (2 x piece + end) that meet: each other, or on the same joiner
+	join := func(a, b int) { uf.union(a/2, b/2); joint.union(a, b) }
+	stop := make([]bool, 2*len(segs)) // piece ends where the load changes: a splitter shares it out, a merger adds to it, a junction either
+	halt := func(a int, name string) {
+		stop[a] = stop[a] || strings.Contains(name, "Junction") || strings.Contains(name, "Splitter") && a%2 == 0 || strings.Contains(name, "Merger") && a%2 == 1
 	}
 	allConnected := len(segs) > 0
 	for i := range segs {
@@ -230,9 +264,9 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for i := range segs {
 			segAt[segs[i].ID] = i
 		}
-		joinerIDs := make(map[string]bool, len(joiners))
+		joinerIDs := make(map[string]string, len(joiners))
 		for i := range joiners {
-			joinerIDs[joiners[i].ID] = true
+			joinerIDs[joiners[i].ID] = joiners[i].Name
 		}
 		byID := make(map[string]tag, len(buildings))
 		for _, b := range buildings {
@@ -240,8 +274,9 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		first := map[string]int{}
 		type endTo struct {
-			i int
-			t tag
+			i  int
+			t  tag
+			in bool
 		}
 		var endsTo []endTo
 		for i := range segs {
@@ -251,22 +286,27 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 					continue
 				}
 				if j, ok := segAt[to]; ok {
-					uf.union(i, j)
+					e := 0
+					if segs[j].connectedTo(1) == segs[i].ID {
+						e = 1
+					}
+					join(2*i+k, 2*j+e)
 				} else if t, ok := byID[to]; ok {
-					endsTo = append(endsTo, endTo{i, t})
-				} else if joinerIDs[to] || strings.Contains(to, "Passthrough") || strings.Contains(to, "Hole") {
+					endsTo = append(endsTo, endTo{i, t, k == 0})
+				} else if name, ok := joinerIDs[to]; ok || strings.Contains(to, "Passthrough") || strings.Contains(to, "Hole") {
 					// a splitter / merger / junction / pump / valve, or a floor or wall hole: the pieces on it are one network
+					halt(2*i+k, name)
 					if f, ok := first[to]; ok {
-						uf.union(f, i)
+						join(f, 2*i+k)
 					} else {
-						first[to] = i
+						first[to] = 2*i + k
 					}
 				}
 				// anything else (a building this page doesn't list) ends the line, like a machine does
 			}
 		}
 		for _, e := range endsTo {
-			addTouch(e.i, e.t)
+			addTouch(e.i, e.t, e.in)
 		}
 	} else { // older FRM: work it out from where the ends are
 		type end struct {
@@ -284,7 +324,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			k := [3]int{r50(e.q.X), r50(e.q.Y), r50(e.q.Z)}
 			grid[k] = append(grid[k], n)
 		}
-		for _, e := range ends {
+		for m, e := range ends {
 			gx, gy, gz := r50(e.q.X), r50(e.q.Y), r50(e.q.Z)
 			for dx := -1; dx <= 1; dx++ {
 				for dy := -1; dy <= 1; dy++ {
@@ -292,7 +332,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 						for _, n := range grid[[3]int{gx + dx, gy + dy, gz + dz}] {
 							r := ends[n]
 							if r.i != e.i && math.Abs(e.q.X-r.q.X) < 20 && math.Abs(e.q.Y-r.q.Y) < 20 && math.Abs(e.q.Z-r.q.Z) < 20 {
-								uf.union(e.i, r.i)
+								join(m, n)
 							}
 						}
 					}
@@ -303,40 +343,44 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for n := range joiners {
 			jentries[n] = boxEntry[int]{n, boxOf(&joiners[n], 60)}
 		}
-		jgrid, first := newBoxGrid(jentries), map[int]int{}
-		for _, e := range ends { // segments touching the same joiner
+		jgrid, first, on := newBoxGrid(jentries), map[int]int{}, map[int]string{}
+		for m, e := range ends { // segments touching the same joiner
 			jgrid.hits(e.q, func(n int) {
+				on[m] = joiners[n].Name
+				halt(m, on[m])
 				if f, ok := first[n]; ok {
-					uf.union(f, e.i)
+					join(f, m)
 				} else {
-					first[n] = e.i
+					first[n] = m
 				}
 			})
 		}
 		// lifts: FRM reports their ends on the lift's centre line, so join each to the nearest belt end at that height
-		var liftEnds, beltEnds []end
-		for _, e := range ends {
+		var liftEnds, beltEnds []int
+		for m, e := range ends {
 			if !e.connected {
 				continue
 			}
 			if isLift(&segs[e.i]) {
-				liftEnds = append(liftEnds, e)
+				liftEnds = append(liftEnds, m)
 			} else {
-				beltEnds = append(beltEnds, e)
+				beltEnds = append(beltEnds, m)
 			}
 		}
-		for _, e := range liftEnds {
-			best, bestD := -1, math.Inf(1)
-			for _, r := range beltEnds {
+		for _, m := range liftEnds {
+			e, best, bestD := ends[m], -1, math.Inf(1)
+			for _, n := range beltEnds {
+				r := ends[n]
 				if math.Abs(e.q.Z-r.q.Z) < 50 && math.Abs(e.q.X-r.q.X) < 450 && math.Abs(e.q.Y-r.q.Y) < 450 {
 					d := math.Hypot(e.q.X-r.q.X, e.q.Y-r.q.Y)
-					if d < bestD || (d == bestD && r.i < best) {
-						best, bestD = r.i, d
+					if d < bestD || (d == bestD && n < best) {
+						best, bestD = n, d
 					}
 				}
 			}
 			if best >= 0 {
-				uf.union(e.i, best)
+				join(m, best)
+				halt(m, on[best]) // a lift straight onto a splitter or merger
 			}
 		}
 		bentries := make([]boxEntry[tag], len(buildings))
@@ -344,8 +388,8 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			bentries[n] = boxEntry[tag]{tag{b.cat, b.name, b.id}, b.box}
 		}
 		bgrid := newBoxGrid(bentries)
-		for _, e := range ends {
-			bgrid.hits(e.q, func(t tag) { addTouch(e.i, t) })
+		for k, e := range ends {
+			bgrid.hits(e.q, func(t tag) { addTouch(e.i, t, k%2 == 0) })
 		}
 	}
 
@@ -369,6 +413,10 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		n.Len += s.Length / 100 // metres
 		n.Tiers[tier(s.Name)]++
+		if kind == "pipe" && s.Fluid != "" && touch[r] != nil {
+			carried[r][s.Fluid]++
+		}
+		n.top = max(n.top, tier(s.Name))
 		if !s.Connected0 {
 			n.Open++
 		}
@@ -383,50 +431,171 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	outNets := make([]*logiNet, 0, len(order))
 	for _, r := range order {
 		n := nets[r]
-		names := map[string]int{}
-		var nameOrder []string
+		names, ends := map[string]int{}, [2]map[string]int{{}, {}}
 		n.St = []string{}
-		for t := range touch[r] {
-			if names[t.name] == 0 {
-				nameOrder = append(nameOrder, t.name)
-			}
+		for t, side := range touch[r] {
 			names[t.name]++
+			for k := range ends {
+				if t.cat == 'o' && (kind != "belt" || side&(1+k) != 0) { // a pipe flows either way
+					ends[k][t.name]++
+				}
+			}
 			n.P = n.P || t.cat == 'p'
 			n.W = n.W || t.cat == 'w'
 			if storage[t.id] {
 				n.St = append(n.St, t.id)
 			}
+			for item := range carried[r] {
+				f := rates[t.id][item]
+				for k, to := range [2]*map[string]map[string]*[3]float64{&n.Prod, &n.Cons} {
+					now, most := round(f[2*k], 2), round(f[2*k+1], 2)
+					if now == 0 && most == 0 || kind == "belt" && side&(1+k) == 0 {
+						continue // a belt has a direction, a pipe takes what a machine makes of its fluid
+					}
+					if *to == nil {
+						*to = map[string]map[string]*[3]float64{}
+					}
+					if (*to)[item] == nil {
+						(*to)[item] = map[string]*[3]float64{}
+					}
+					v := (*to)[item][t.name]
+					if v == nil {
+						v = &[3]float64{}
+						(*to)[item][t.name] = v
+					}
+					v[0], v[1], v[2] = round(v[0]+now, 2), round(v[1]+most, 2), v[2]+1
+				}
+			}
 		}
 		sort.Strings(n.St)
-		sort.Slice(nameOrder, func(a, b int) bool {
-			if names[nameOrder[a]] != names[nameOrder[b]] {
-				return names[nameOrder[a]] > names[nameOrder[b]]
-			}
-			return nameOrder[a] < nameOrder[b]
-		})
+		nameOrder := mostFirst(names)
+		if kind == "belt" {
+			n.Items = mostFirst(carried[r])
+		}
+		n.From, n.To = mostFirst(ends[0]), mostFirst(ends[1])
 		n.Touches = make(ordered, len(nameOrder))
 		for i, name := range nameOrder {
 			n.Touches[i] = kv{name, names[name]}
-		}
-		slowest := math.MaxInt
-		for t := range n.Tiers {
-			slowest = min(slowest, t)
-		}
-		caps := pipeFlow
-		if kind == "belt" {
-			caps = beltIPM
-		}
-		if c, ok := caps[slowest]; ok {
-			n.Cap = ptr(c)
 		}
 		n.Len = round(n.Len, 0)
 		n.Box = [4]int64{iround(n.x0), iround(n.y0), iround(n.x1), iround(n.y1)}
 		outNets = append(outNets, n)
 	}
+	// a bottleneck is a piece slower than another whose whole load it carries. A belt carries items from end 0 to end 1:
+	// all that a faster belt before it carries, unless a splitter between them shares that out (a manifold's slow belts
+	// into its machines, a trunk that slows after each splitter, a load balancer's branches), and all that a faster belt
+	// after it gets, unless a merger between them adds to it (machines merging onto a faster trunk). A pipe flows either
+	// way: a slower pipe in a run between junctions, or one with faster pipes on both sides.
+	meet := make([][]int, len(joint)) // joint -> the piece ends there
+	for a := range joint {
+		meet[joint.find(a)] = append(meet[joint.find(a)], a)
+	}
+	// walk: the piece ends reached from piece end a (while the load stays the same), each one's far end, until visit says stop
+	// (seen: the walk that last reached each piece, so the many walks share one list. A visit never starts another walk)
+	seen, walks, todo := make([]int, len(segs)), 0, []int{}
+	walk := func(a int, same bool, visit func(a int) bool) bool {
+		walks++
+		seen[a/2], todo = walks, append(todo[:0], a)
+		for len(todo) > 0 {
+			a, todo = todo[len(todo)-1], todo[:len(todo)-1]
+			if visit(a) {
+				return true
+			}
+			if same && stop[a] {
+				continue
+			}
+			for _, b := range meet[joint.find(a)] {
+				if seen[b/2] != walks && (kind != "belt" || b%2 != a%2) { // belts: an end 1 only feeds an end 0
+					seen[b/2] = walks
+					todo = append(todo, b^1)
+				}
+			}
+		}
+		return false
+	}
+	faster := func(a int, same bool) bool { // is a faster piece reachable from piece end a?
+		t := tier(segs[a/2].Name)
+		return walk(a, same, func(b int) bool { return tier(segs[b/2].Name) > t })
+	}
+	// A belt is also a bottleneck if it carries less than the machines before it can make (those whose whole output
+	// it gets: no splitter between) or than the ones after it can take (those it alone feeds: no merger between),
+	// unless the machines at its other side, by any way, take or make no more than it carries. Storage, stations
+	// and sinks there have no such limit.
+	can := func(a int, same bool) (sum float64, limited bool) { // what the machines reached from piece end a make (end 0) or take (end 1) at most
+		limited = true
+		met := map[string]bool{}
+		walk(a, same, func(a int) bool {
+			for _, id := range at[a] {
+				if met[id] {
+					continue
+				}
+				met[id] = true
+				v := 0.0
+				for item := range carried[uf.find(a/2)] {
+					v += rates[id][item][1+2*(a%2)]
+				}
+				sum, limited = sum+v, limited && v > 0
+			}
+			return false
+		})
+		return round(sum, 2), limited
+	}
+	short := func(a int, c float64) float64 { // what the machines on piece end a's side can make or take, if that's more than c and the other side isn't the limit
+		if sum, _ := can(a, true); sum > c+0.5 {
+			if other, limited := can(a^1, false); !limited || other > c+0.5 {
+				return sum
+			}
+		}
+		return 0
+	}
+	// A pipe flows either way. Where there is no way around it, it is also a bottleneck if it carries less than has to
+	// get through it: what the machines at one side make beyond what is taken there, as far as the other side takes
+	// more than is made there. Buffers and stations have no rate, so they count for nothing here.
+	through := func(i int) float64 {
+		var spare [2]float64 // per side: made - taken, at most
+		met := map[string]int{}
+		for e := range spare {
+			if walk(2*i+e, false, func(a int) bool {
+				for _, id := range at[a] {
+					if side, ok := met[id]; ok && side != e {
+						return true // a building with a pipe at both sides
+					} else if !ok {
+						met[id] = e
+						for item := range carried[uf.find(i)] {
+							spare[e] += rates[id][item][1] - rates[id][item][3]
+						}
+					}
+				}
+				return joint.find(a) == joint.find(2*i+1-e)
+			}) {
+				return 0
+			}
+		}
+		return round(max(min(spare[0], -spare[1]), min(spare[1], -spare[0])), 2)
+	}
+	caps := pipeFlow
+	if kind == "belt" {
+		caps = beltIPM
+	}
 	out, lifts := make([]logiSeg, 0, len(segs)), []logiLift{}
 	for i := range segs {
 		s := &segs[i]
 		n := nets[uf.find(i)]
+		slow := tier(s.Name) < n.top && (faster(2*i, true) || faster(2*i+1, true) || kind == "pipe" && faster(2*i, false) && faster(2*i+1, false))
+		c, ok := caps[tier(s.Name)]
+		var mk, tk float64
+		if ok && kind == "belt" && rates != nil {
+			mk, tk = short(2*i, c), short(2*i+1, c)
+			slow = slow || mk+tk > 0
+		} else if ok && rates != nil {
+			if mk = through(i); mk <= c+0.5 {
+				mk = 0
+			}
+			slow = slow || mk > 0
+		}
+		if ok && slow && (n.Cap == nil || c < *n.Cap) {
+			n.Cap = ptr(c) // the network's bottleneck: its slowest such piece
+		}
 		if isLift(s) { // drawn as a marker on the map, not a line
 			at := s.Location
 			if at == nil {
@@ -435,7 +604,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			lifts = append(lifts, logiLift{ID: s.ID, T: tier(s.Name), X: iround(at.X), Y: iround(at.Y),
 				H:  round(math.Abs(s.Location1.Z-s.Location0.Z)/100, 1),
 				Up: s.Location1.Z > s.Location0.Z, // items go from end 0 to end 1
-				P:  n.P, W: n.W, N: n.ID})
+				P:  n.P, W: n.W, N: n.ID, BN: slow, Mk: mk, Tk: tk})
 			continue
 		}
 		pts := s.SplineData
@@ -446,13 +615,28 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for j, q := range pts {
 			xy[j] = [2]int64{iround(q.X), iround(q.Y)}
 		}
-		seg := logiSeg{T: tier(s.Name), Pts: xy, P: n.P, W: n.W, N: n.ID}
+		seg := logiSeg{T: tier(s.Name), Pts: xy, P: n.P, W: n.W, N: n.ID, BN: slow, Mk: mk, Tk: tk}
 		if kind == "pipe" {
 			seg.ID = s.ID
 		}
 		out = append(out, seg)
 	}
 	return out, lifts, outNets
+}
+
+// mostFirst: the names, the one counted most first
+func mostFirst(count map[string]int) []string {
+	names := make([]string, 0, len(count))
+	for name := range count {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(a, b int) bool {
+		if count[names[a]] != count[names[b]] {
+			return count[names[a]] > count[names[b]]
+		}
+		return names[a] < names[b]
+	})
+	return names
 }
 
 // withEnds: the segments that have both end locations (all of them, from any FRM this page supports)
@@ -982,7 +1166,8 @@ func fetchAll(maxAge float64, eps ...string) (map[string][]Obj, error) {
 
 func computeLogistics() ([]byte, error) {
 	d, err := fetchAll(30, "getFactory", "getExtractor", "getGenerators", "?getFluidBuffer", "getStorageInv", "getPowerUsage",
-		"getBelts", "getLifts", "getSplitterMerger", "getPump", "getPipes", "getPipeJunctions")
+		"getBelts", "getLifts", "getSplitterMerger", "getPump", "getPipes", "getPipeJunctions",
+		"?getTruckStation", "?getDroneStation", "?getTrainStation")
 	if err != nil {
 		return nil, err
 	}
@@ -1032,6 +1217,62 @@ func computeLogistics() ([]byte, error) {
 			buildings = append(buildings, building{'o', other[i].Name, other[i].ID, boxOf(&other[i], 80)})
 		}
 	}
+	// what each building puts on a belt: a machine's or miner's products and whatever storage, a station or a freight
+	// platform holds; a nuclear plant's waste goes by the rods it burns (its waste slot is empty once a belt took it)
+	gives := map[string][]string{}
+	rates := map[string]map[string][4]float64{} // and what each machine makes and takes: now and at most, per minute
+	flow := func(id, item string, k int, now, most float64) {
+		if rates[id] == nil {
+			rates[id] = map[string][4]float64{}
+		}
+		f := rates[id][item]
+		f[k], f[k+1] = f[k]+now, f[k+1]+most
+		rates[id][item] = f
+	}
+	give := func(id, item string) { // ("Unassigned" is what FRM calls the product of a machine with no recipe)
+		if item != "" && item != "Unassigned" && items[item].Kind != "fluid" && !slices.Contains(gives[id], item) {
+			gives[id] = append(gives[id], item)
+		}
+	}
+	fuelOf := fuelPicker(gens)
+	for i := range gens {
+		for _, f := range gens[i].FuelInventory {
+			give(gens[i].ID, waste[f.Name].item)
+		}
+		full := gens[i] // the same generator at full power
+		full.RegulatedDemandProd = full.ProductionCapacity
+		if s := full.Supplement; s != nil {
+			full.Supplement = &Amount{Name: s.Name, CurrentConsumed: s.MaxConsumed}
+		}
+		for k, g := range []*Obj{&gens[i], &full} { // now, at most
+			for _, b := range generatorBurn(g, fuelOf, nil) {
+				v, to := [2]float64{}, 2
+				if v[k] = math.Abs(b.rate); b.rate < 0 { // nuclear waste: made, not taken
+					to = 0
+				}
+				flow(g.ID, b.item, to, v[0], v[1])
+			}
+		}
+	}
+	for _, l := range [][]Obj{fac, ext, store, d["getTruckStation"], d["getDroneStation"], d["getTrainStation"]} {
+		for i := range l {
+			b := &l[i]
+			for _, a := range slices.Concat(b.Production, b.Inventory, b.OutputInventory) {
+				give(b.ID, a.Name)
+			}
+			for _, a := range b.Production {
+				flow(b.ID, a.Name, 0, a.CurrentProd, a.MaxProd)
+			}
+			for _, a := range b.Ingredients {
+				flow(b.ID, a.Name, 2, a.CurrentConsumed, a.MaxConsumed)
+			}
+			for _, p := range b.CargoInventory { // a train station's freight platforms
+				for _, a := range p.Inventory {
+					give(p.ID, a.Name)
+				}
+			}
+		}
+	}
 	pumps, rawPipes, junctions, sm := d["getPump"], d["getPipes"], d["getPipeJunctions"], d["getSplitterMerger"]
 
 	// belts and pipes are separate networks: work them out side by side
@@ -1042,9 +1283,9 @@ func computeLogistics() ([]byte, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		belts, lifts, bnets = networks("belt", append(append([]Obj{}, d["getBelts"]...), d["getLifts"]...), sm, buildings, storage)
+		belts, lifts, bnets = networks("belt", append(append([]Obj{}, d["getBelts"]...), d["getLifts"]...), sm, buildings, storage, gives, rates)
 	}()
-	pipes, _, pnets = networks("pipe", rawPipes, append(append([]Obj{}, junctions...), pumps...), buildings, storage)
+	pipes, _, pnets = networks("pipe", rawPipes, append(append([]Obj{}, junctions...), pumps...), buildings, storage, nil, rates)
 	names := map[string]string{}
 	for _, l := range [][]Obj{fac, ext, gens, other} {
 		for i := range l {

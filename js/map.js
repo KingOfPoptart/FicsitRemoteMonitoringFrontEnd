@@ -34,12 +34,12 @@ const Pop = {
   why: (cls, html) => `<div class="mp-why ${cls}">${html}</div>`,
   // how far short of the full rate: "−15/min (33%)"
   short: (cur, max, unit = "/min") => max > 0 ? ` <small>−${fmtRate(Math.max(0, max - cur))}${unit.startsWith("/") ? "" : " "}${unit.trim()} (${pct(Math.max(0, max - cur) / max * 100)})</small>` : "",
-  // no power: not wired up, or the grid's fuse blew (with what the grid wants vs what it can make)
-  powerWhy(pi) {
+  // no power: not wired up, or the grid's fuse blew (with what the grid wants vs what it can make), or (dead) the caller knows nothing reaches it
+  powerWhy(pi, dead) {
     if (!pi) return "";
     if (pi.CircuitID == null || pi.CircuitID < 0) return Pop.why("bad", "No power: not connected");
     const g = PowerNet.gridOf(pi.CircuitID);
-    if (!pi.FuseTriggered && !g?.FuseTriggered) return "";
+    if (!pi.FuseTriggered && !g?.FuseTriggered) return dead ? Pop.why("bad", "No power: nothing is reaching it from its grid") : "";
     const need = g?.PowerMaxConsumed || 0, cap = g?.PowerCapacity || g?.PowerProduction || 0;
     return Pop.why("bad", `Fuse tripped${need && cap ? `: needs ${fmtNum(need)} of ${fmtNum(cap)} MW${need > cap ? ` <small>(+${pct((need - cap) / cap * 100)})</small>` : ""}` : ""}`);
   },
@@ -88,7 +88,7 @@ const playerLayer = () => ({ key: "players", group: "People", label: "Players", 
 // Every map can show everything (one Layers menu with every kind of thing); each kind comes from a shared source that
 // fetches only while it's needed: a tab that uses its data is open (src.need() from that tab), or a map on the open
 // tab has one of its layers switched on (see every() in poll.js). Switching a layer on fetches it at once.
-const wanted = src => src.tabs.has(activeTab) || [...src.maps].some(mv => mv.tab === activeTab && mv.layers.some(l => l.on && !l.own && src.owns(l.key)));
+const wanted = src => src.tabs.has(activeTab) || [...src.maps].some(mv => mv.tab === activeTab && mv.layers.some(l => l.on && !l.own && !l.always && src.owns(l.key)));   // (always: see logisticsLayers; it shows nothing on its own)
 // start a source's timer (if it isn't running) and fetch now if it's wanted and has nothing yet
 function runSource(src, ms) {
   if (!src.timer) src.timer = every(() => src.poll(), ms, () => wanted(src), true);
@@ -160,15 +160,19 @@ function playerTip(p) {
 // of /logistics (the server works out the networks). opts.highlight() -> network id(s) draws those networks on top.
 const BELT_COLOR = { 1: "#4d6a85", 2: "#5d89b3", 3: "#6fa6dc", 4: "#8fc0f1", 5: "#b6d6f7", 6: "#dfecfb" };   // faster = brighter
 const PIPE_COLOR = { 1: "#2dd4bf", 2: "#99f6e4" };   // teal, drawn as hollow tubes; belts are solid blue lines
-const logisticsLayers = keep => [
+const BN_SWATCH = "background:repeating-linear-gradient(90deg,#f2c14e 0 5px,transparent 5px 8px)";   // the bottlenecks' yellow dashes
+// (always: a layer that's on to start with on every map. The bottlenecks' dashes go on the tiers that show, on(key), so they come with the belts and pipes wherever those are switched on)
+const logisticsLayers = (keep, on) => [
   ...[1, 2, 3, 4, 5, 6].map(t => ({ key: "belt" + t, group: "Belts", label: `Mk.${t} belts`, swatch: `background:${BELT_COLOR[t]}`,
     count: () => Logistics.belts.filter(b => b.t === t && keep(b)).length })),
   { key: "lifts", group: "Belts", label: "Conveyor lifts", swatch: `background:${BELT_COLOR[4]};height:10px;width:10px;border-radius:2px;outline:1px solid #0d1013`,
     count: () => Logistics.lifts.filter(keep).length },
+  { key: "beltbn", group: "Belts", label: "Bottlenecks", swatch: BN_SWATCH, always: true, count: () => Logistics.belts.filter(b => b.bn && keep(b) && on("belt" + b.t)).length + Logistics.lifts.filter(b => b.bn && keep(b) && on("lifts")).length },
   ...[1, 2].map(t => ({ key: "pipe" + t, group: "Pipes", label: `Mk.${t} pipes`,
     swatch: `background:linear-gradient(${PIPE_COLOR[t]} 0 30%, #0d1013 30% 70%, ${PIPE_COLOR[t]} 70%);height:6px`,
     count: () => Logistics.pipes.filter(b => b.t === t && keep(b)).length })),
   { key: "pumps", group: "Pipes", label: "Pumps & valves", color: PIPE_COLOR[1], shape: "pump", size: 4.5 },
+  { key: "pipebn", group: "Pipes", label: "Bottlenecks", swatch: BN_SWATCH, always: true, count: () => Logistics.pipes.filter(b => b.bn && keep(b) && on("pipe" + b.t)).length },
   { key: "headlift", group: "Pipes", label: "Head lift problems", color: "var(--bad)", shape: "alert", size: 6, top: true,
     title: "Pipes higher than their pump, extractor or machine can push the fluid (they stay empty or flow slowly) and pumps working past their head lift" },
 ];
@@ -212,7 +216,7 @@ function pumpTip(p) {
     (!p.valve ? Pop.sec("Power") + Pop.row("Using", Pop.mw(p.mw)) : "") +
     Pop.where({ x: p.x, y: p.y, z: p.z * 100 });
 }
-const LOGI_KEYS = new Set(["belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "lifts", "pipe1", "pipe2", "pumps", "headlift"]);
+const LOGI_KEYS = new Set(["belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "lifts", "pipe1", "pipe2", "pumps", "headlift", "beltbn", "pipebn"]);
 const Logistics = {
   belts: [], lifts: [], pipes: [], networks: [], counts: {}, headlift: null, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
   owns: k => LOGI_KEYS.has(k),
@@ -265,22 +269,38 @@ function drawLogistics(mv, keep, hi, hover) {
   };
   for (const id of hi) outline(id, "#fa9549");                  // picked
   for (const id of hover) if (id != null && !hi.includes(id)) outline(id, "#ffffff");   // under the mouse, or lit
-  if (mv.isOn("headlift")) for (const sev of ["warn", "bad"]) {   // pipe pieces above their head lift
-    const segs = Logistics.pipes.filter(b => b.hl === sev && keep(b) && mv.isOn("pipe" + b.t));
-    if (!segs.length) continue;
-    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = w * 2.2 + 4; ctx.beginPath(); path(segs); ctx.stroke();
-    ctx.strokeStyle = sev === "bad" ? "#ef5f5f" : "#f2c14e"; ctx.lineWidth = w * 2.2 + 1.5; ctx.setLineDash([6, 4]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);
+  // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift;
+  // each has its own layer, and shows on the tiers that are switched on (set(): also while the legend lights up just that layer)
+  const set = k => mv.layers.find(l => l.key === k)?.on;
+  for (const [kind, is, color, width, key] of [["belt", b => b.bn, "#f2c14e", w, "beltbn"], ["pipe", b => b.bn, "#f2c14e", w * 2.2, "pipebn"],
+       ...["warn", "bad"].map(sev => ["pipe", b => b.hl === sev, sev === "bad" ? "#ef5f5f" : "#f2c14e", w * 2.2, "headlift"])]) {
+    if (!mv.isOn(key)) continue;
+    const all = Logistics[kind + "s"].filter(b => is(b) && keep(b) && set(kind + b.t));
+    // like every other piece: faint while another network is picked, and edged in the picked or hovered network's colour
+    for (const [segs, edge] of [[all.filter(b => !hi.includes(b.n) && !hover.includes(b.n)), ""], [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), "#ffffff"], [all.filter(b => hi.includes(b.n)), "#fa9549"]]) {
+      if (!segs.length) continue;
+      ctx.globalAlpha = edge || !hi.length ? 1 : 0.35;
+      if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 7; ctx.beginPath(); path(segs); ctx.stroke(); }
+      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 4; ctx.beginPath(); path(segs); ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, width + 5.5]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);   // 4 px between the dashes' round ends
+    }
   }
   // conveyor lifts: belt pieces that go straight up, so a marker on top of the belts (belt colour by tier, ↕)
-  if (mv.isOn("lifts")) {
+  const bnOn = mv.isOn("beltbn");
+  if (set("lifts") && (mv.isOn("lifts") || bnOn)) {
     const r = Math.max(3.5, Math.min(7.5, w * 2.6));
     for (const l of Logistics.lifts) {
-      if (!keep(l)) continue;
+      const bn = l.bn && bnOn;
+      if (!keep(l) || !(bn || mv.isOn("lifts"))) continue;
       const q = mv.toScreen(l.ip || (l.ip = worldToImg(l.x, l.y)));
       if (q.x < -10 || q.y < -10 || q.x > mv.canvas.clientWidth + 10 || q.y > mv.canvas.clientHeight + 10) continue;
       const on = hi.includes(l.n) || hover.includes(l.n);
       ctx.globalAlpha = hi.length && !on ? 0.4 : 1;
-      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "#0d1013"; ctx.lineWidth = on ? 2.5 : 1.5;
+      const edge = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "";
+      if (edge && bn) {   // a bottleneck stays yellow inside its network's edge, like the dashed belts
+        ctx.strokeStyle = edge; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(q.x - r - 2.5, q.y - r - 2.5, r * 2 + 5, r * 2 + 5, r * 0.35 + 2.5); ctx.stroke();
+      }
+      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = bn ? "#f2c14e" : edge || "#0d1013"; ctx.lineWidth = on || bn ? 2.5 : 1.5;
       ctx.beginPath(); ctx.roundRect(q.x - r, q.y - r, r * 2, r * 2, r * 0.35); ctx.fill(); ctx.stroke();
       if (r >= 4.5) {   // ↕ arrow
         const a = r * 0.62, h = r * 0.32;
@@ -298,7 +318,7 @@ function drawLogistics(mv, keep, hi, hover) {
 const BELT_IPM = { 1: 60, 2: 120, 3: 270, 4: 480, 5: 780, 6: 1200 }, PIPE_M3 = { 1: 300, 2: 600 };
 function netTooltip(n, seg) {
   if (!n) return "";
-  const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t;
+  const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t, unit = belt ? "items/min" : "m³/min";
   const what = n.p && n.w ? "production + power" : n.p ? "production" : n.w ? "power" : "other";
   const kinds = Object.entries(n.touches);
   const run = !belt && seg?.hl && seg.r && hlRunOf(seg.r);
@@ -306,19 +326,54 @@ function netTooltip(n, seg) {
                   color: belt ? BELT_COLOR[t] || BELT_COLOR[1] : PIPE_COLOR[t] || PIPE_COLOR[1] }) +
     (run && run.src ? !run.src.on ? Pop.why("bad", "Pump has no power: 0 m head lift")
       : Pop.why(seg.hl === "bad" ? "bad" : "serious", `Too high: piece at ${fmtNum(seg.z, 1)} m, fluid reaches ${fmtNum(run.ceil, 1)} m <small>(−${fmtNum(Math.max(0, seg.z - run.ceil), 1)} m)</small>`) : "") +
+    (seg?.mk ? Pop.why("serious", belt ? `Bottleneck: the producers before it can produce ${fmtRate(seg.mk)} items/min`
+      : `Bottleneck: ${fmtRate(seg.mk)} m³/min has to get through it, from the producers at one side to the consumers at the other`) : "") +
+    (seg?.tk ? Pop.why("serious", `Bottleneck: the consumers after it can consume ${fmtRate(seg.tk)} items/min`) : "") +
+    (seg?.bn && !seg.mk && !seg.tk ? Pop.why("serious", `Bottleneck: it has to carry all that a faster ${belt ? "belt" : "pipe"} does`) : "") +
     Pop.sec("This piece") + Pop.row("Carries up to", belt ? `${fmtNum(BELT_IPM[t])}${Pop.unit("items/min")}` : `${fmtNum(PIPE_M3[t])}${Pop.unit("m³/min")}`) +
     (lift ? Pop.row("Lifts", `${fmtNum(seg.h, 1)}${Pop.unit("m " + (seg.up ? "up" : "down"))}`) : "") +
     (!belt && seg?.c != null ? (seg.fl ? Pop.item(seg.fl, `${Math.round(seg.c * 100)}%${Pop.unit("full")}`) : Pop.row("Holds", "empty")) +
        Pop.row("Flow", `${fmtRate(Math.abs(seg.f || 0))}${Pop.unit("m³/min")}`) : "") +
     (!belt && seg?.z != null ? Pop.row("Highest point", `${fmtNum(seg.z, 1)}${Pop.unit("m")}`) : "") +
     (!belt ? pipeHeadLift(seg) : "") +
+    [["prod", "Production", belt ? "unknown" : "no producers"], ["cons", "Consumption", "no consumers"]].map(([side, title, none]) => {   // what is put on it and taken off it
+      const list = sideRows(n, side, unit, side === "prod" && n.items || []);
+      return Pop.sec(`${title}${n[side] ? NOW_MAX : ""}`) + (list.slice(0, 6).join("") || Pop.note(netEnds(n, side, true) || none)) + (list.length > 6 ? Pop.note(`+${list.length - 6} more`) : "") + (side === "cons" ? shortNotes(n) : ""); }).join("") +
     Pop.sec("Whole network") + Pop.row("Length", n.len >= 1000 ? `${fmtNum(n.len / 1000, 1)}${Pop.unit("km")}` : `${fmtNum(n.len)}${Pop.unit("m")}`) +
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
-    Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : "–") +
+    Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
     (n.open ? Pop.row("Open ends", `<span class="warn-text">${n.open}</span>`) : "") +
-    Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => Pop.row(esc(k), `×${c}`)).join("") || Pop.note("nothing found")) +
+    Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => {   // and what its producers and consumers make and take of what the network carries
+      const r = [["prod", "producing"], ["cons", "consuming"]].map(([side, verb]) => [verb, [0, 1].map(i => Object.values(n[side] || {}).reduce((a, kinds) => a + (kinds[k]?.[i] || 0), 0))])
+        .filter(([, v]) => v[1]).map(([verb, v]) => `<small>${verb}</small> ${rateText(v)}`);
+      return r.length ? r.map((t, i) => Pop.row(i ? "" : `${esc(k)} <small>×${c}</small>`, t)).join("") : Pop.row(esc(k), `×${c}`); }).join("") || Pop.note("nothing found")) +
     (kinds.length > 6 ? Pop.note(`+${kinds.length - 6} more kinds`) : "");
 }
+
+// what a network's producers make (side "prod") and its consumers take ("cons") of what it carries, the most first: per item
+// v = [now, if they ran non-stop at their clock speeds] per minute, and kinds = the same per kind of machine, with how many
+// there are. Shown the way the Production tab shows a machine's rates: now / max
+const netSide = (n, side) => Object.entries(n[side] || {}).map(([item, kinds]) => ({ item, kinds: Object.entries(kinds),
+  v: [0, 1].map(i => Object.values(kinds).reduce((a, k) => a + k[i], 0)) })).sort((a, b) => b.v[1] - a.v[1]);
+// ⚠ what its consumers take more of than its producers make: now (by more than a quarter, and 3% of what they can take:
+// the rates are averages that lag, so less means nothing) and at most. Items no machine on the network makes are left out
+const netShort = n => { const p = netSide(n, "prod"), both = netSide(n, "cons").map(c => [c, p.find(x => x.item === c.item)]).filter(x => x[1]);
+  return { now: both.filter(([c, m]) => c.v[0] - m.v[0] > Math.max(0.25 * m.v[0], 0.03 * c.v[1])), max: both.filter(([c, m]) => c.v[1] > m.v[1] * 1.001) }; };
+const shortNotes = n => { const s = netShort(n), per = v => `${fmtRate(v)}${n.kind === "belt" ? "" : " m³"}/min`;
+  const who = c => Object.keys(n.cons).length > 1 ? `${esc(c.item)}: consumers` : "Consumers";   // which item, if it takes several
+  const l = [...s.now.map(([c, m]) => `${who(c)} consume ${per(c.v[0])} now, producers produce ${per(m.v[0])}`),
+             ...s.max.map(([c, m]) => `${who(c)} can consume ${per(c.v[1])}, producers can produce ${per(m.v[1])}`)];
+  return l.slice(0, 4).map(t => Pop.note("⚠ " + t, "warn-text")).join("") + (l.length > 4 ? Pop.note(`+${l.length - 4} more`) : "") +
+    (l.length && n.from?.length ? Pop.note(`the rest comes ${netEnds(n, "prod", true)}`) : ""); };
+// a popup's rows for that: each item with its rate, then the items put on the network that nothing on it makes (out of storage or a station)
+const sideRows = (n, side, unit, put = []) => { const f = netSide(n, side);
+  return [...f.map(x => Pop.item(x.item, rateText(x.v, unit))), ...put.filter(i => !f.some(x => x.item === i)).map(i => Pop.item(i, `<span class="muted">${netEnds(n, side, true) || "no producers"}</span>`))]; };
+// where its things come from (side "prod") or go to ("cons") when no machine makes or takes them: the kinds of storage,
+// station and sink at its ends, by name (full) or in a word
+const END_WORD = name => /Station|Platform/.test(name) ? "station" : /Container|Buffer/.test(name) ? "storage" : /Uploader/.test(name) ? "depot" : /Sink/.test(name) ? "sink" : /Drone Port/.test(name) ? "drone port" : name;
+const netEnds = (n, side, full) => { const l = n[side === "prod" ? "from" : "to"] || [];
+  return l.length ? `${side === "prod" ? "from" : "to"} ${[...new Set(l.map(full ? esc : END_WORD))].join(", ")}` : ""; };
+const rateText = (v, unit = "") => `${fmtRate(v[0])} / ${fmtRate(v[1])}${unit && Pop.unit(unit)}`, NOW_MAX = " (now / max)";
 
 // the head-lift lines of a pipe piece's popup: what pushes the fluid here, how high that reaches, and this piece
 function pipeHeadLift(seg) {
@@ -668,7 +723,7 @@ const FactorySrc = {
   },
 };
 // Vehicles on any map: one arrow per vehicle, coloured by status (the Vehicles tab draws its own, per type).
-const VEH_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
+const VEH_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", full: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
 const VehSrc = {
   list: [], maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false, owns: k => k === "veh",
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 3000); },
@@ -685,7 +740,7 @@ const VehSrc = {
   },
   push(mv) {
     mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, z: v.loc.z, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles",
-      label: `${v.type} ${shortId(v.id)} · ${Vehicles.STATUS_LABEL[v.status]}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
+      label: `${v.type} ${shortId(v.id)} · ${Vehicles.statusLabel(v)}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
   },
 };
 // Resource nodes and collectibles on any map (the Progression tab draws its own, with its resource picker)
@@ -741,7 +796,7 @@ const LEGEND_SETS = {
   gens:      { name: "Generators", shape: "diamond", list: () => Power.G_STATUS },
   gensShared: { name: "Generators", shape: "diamond", list: () => ({ ...Power.G_STATUS, running: { ...Power.G_STATUS.running, color: GEN_COLOR } }) },
   consumers: { name: "Consumers", list: () => ({ on: { label: "Powered", color: "#8c94a1" }, off: { label: "No power", color: "var(--bad)" } }) },
-  vehicles:  { name: "Vehicles", shape: "arrow", list: () => ({ moving: { label: "Moving", color: VEH_COLOR.moving }, docking: { label: "Docking", color: VEH_COLOR.docking },
+  vehicles:  { name: "Vehicles", shape: "arrow", list: () => ({ moving: { label: "Moving", color: VEH_COLOR.moving }, docking: { label: "Docking", color: VEH_COLOR.docking }, full: { label: "Output full", color: VEH_COLOR.full },
                stopped: { label: "Stopped", color: VEH_COLOR.stopped }, driven: { label: "Driven", color: VEH_COLOR.driven }, error: { label: "Problem", color: VEH_COLOR.error } }) },
   sinks:     { name: "AWESOME Sinks", shape: "drain", list: () => ({ on: { label: "Powered", color: "#818cf8" }, off: { label: "No power", color: "var(--bad)" } }) },
 };
@@ -894,9 +949,9 @@ class MapView {
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
     const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: 3000 }, ...Vehicles.networkLayers(),
-                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
+                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics, k => this.layers.find(l => l.key === k)?.on), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
-    for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
+    for (const l of shared) l.on = l.key === "players" || !!l.always || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
     this.points = {}; this.hoverId = null; this.fitted = false;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
@@ -1051,7 +1106,7 @@ class MapView {
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;
       if (!sel && !p && !seg && !this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) {
-        const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: STATION_LAYER[st.kind] };
+        const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: st.key };
       }
       this.markLegend(sel);
       this.canvas.style.cursor = p || seg || tip ? "pointer" : "";
@@ -1195,7 +1250,7 @@ class MapView {
     const src = !l.own && SOURCES.find(x => x.owns(l.key));
     if (src && !src.loaded) return "–";
     if (!l.own && NET_KEYS().includes(l.key) && !Vehicles.hasNetworkData()) return "–";
-    return l.count ? l.count() : (this.points[l.key] || []).length;
+    return l.count ? l.count(this) : (this.points[l.key] || []).length;
   }
   // what the markers on this map mean: status colours of the status-coloured layers that are on, then a key for the
   // other layers that are on and have something to show. Only rebuilt when it changes.
@@ -1248,7 +1303,7 @@ class MapView {
   renderWays() {
     const players = this.isOn("players");
     this.waysBtn.classList.toggle("on", MapView.waysOn && players); this.waysBtn.disabled = !players;
-    this.waysBtn.title = players ? "Hover anything on the map: every logged-in player shows how far and which way it is from them (all maps)" : "Switch on Players in the Layers menu to use this";
+    this.waysBtn.dataset.tip = players ? "Hover anything on the map: every logged-in player shows how far and which way it is from them (all maps)" : "Switch on Players in the Layers menu to use this";
   }
   // where the thing under the cursor is: { x, y, z? } in cm. A marker is looked up again, so it stays right while it moves.
   goalNow() {
@@ -1329,7 +1384,8 @@ class MapView {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
     const w = Math.max(x1 - x0, 40), h = Math.max(y1 - y0, 40);
-    const s = tap.n === 2 ? this.view.s : Math.min((r.width - pad * 2) / w, (r.height - pad * 2) / h, tap.n ? NEAR : 3);   // (a double click: only its centre)
+    const fit = Math.min((r.width - pad * 2) / w, (r.height - pad * 2) / h);
+    const s = tap.n === 2 ? Math.min(this.view.s, fit) : Math.min(fit, tap.n ? NEAR : 3);   // (a double click: only its centre, from further out if it wouldn't all be in view)
     this.goTo({ s, ox: r.width / 2 - (x0 + x1) / 2 * s, oy: r.height / 2 - (y0 + y1) / 2 * s }, animate);
   }
   // move the view to t = { s, ox, oy }; animate: glide there (~0.35 s, zoom eased in log scale so it feels even).
@@ -1395,7 +1451,7 @@ class MapView {
       (fol ? " · drag the map or press Esc to stop" : " · double-click: keep the map on them") + " · right-click: the other way";
     // only when it changes: rebuilding the button under the mouse made clicks miss
     if (this.plHtml !== html) { b.innerHTML = html; this.plHtml = html; }
-    b.title = title; b.disabled = !list.length; b.classList.toggle("on", fol);
+    b.dataset.tip = title; b.disabled = !list.length; b.classList.toggle("on", fol);
   }
   // the player or vehicle arrow under (mx, my) (Vehicles draws its own vehicles): where it's drawn now, and a bit forgiving (up to 16 px)
   // for small moving arrows
@@ -1457,7 +1513,7 @@ class MapView {
   highlight(id, net = null) { if (id !== this.hoverId || net !== (this.hoverNet ?? null)) { this.hoverId = id; this.hoverNet = net; this.draw(); } }
   // rebuild the open hover popup in place (e.g. Power tab's 2s getPower refresh) without moving the mouse
   refreshHoverTip() {
-    if (!this.tipAt || this.hoverId == null || cargoPop.style.display !== "block" || cargoPop.dataset.powerTile || cargoPop.dataset.clip) return;
+    if (!this.tipAt || this.hoverId == null || cargoPop.style.display !== "block" || cargoPop.dataset.clip) return;
     const p = this.find(this.hoverId); if (!p) return;
     const tip = p.tip ? p.tip() : this.opts.tooltip ? this.opts.tooltip(p) : p.label && `<div class="row"><span>${esc(p.label)}</span></div>`;
     if (tip) { showPopAt(tip, this.tipAt.x, this.tipAt.y); if (this.goalNow()) this.popClear(this.tipAt.x, this.tipAt.y); }
@@ -1473,52 +1529,81 @@ class MapView {
     ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.lineWidth = 2.5; ctx.globalAlpha = sel || fol ? 1 : 0.5; ctx.beginPath();
     for (let i = 0; i < n; i++) { ctx.moveTo(s.x + rad * Math.cos(i * a), s.y + rad * Math.sin(i * a)); ctx.arc(s.x, s.y, rad, i * a, (i + (fol ? 0.6 : 1)) * a); }
     ctx.stroke(); ctx.globalAlpha = 1;
-    // for the arrows on the edge (not what's ringed in a colour of its own: that goes with the selection; nor what's followed: it's in the middle)
-    if (ctx.strokeStyle === "#fa9549" && !fol) this.rung.push({ x: s.x, y: s.y, sel: id != null && this.picked?.id === id ? 2 : !!sel, label });
+    // for the arrows on the edge (not what's followed: it's in the middle): one for every ring, in its colour. What's ringed in a
+    // colour of its own goes with the selection, so the one of them that's hovered has the hovered arrow too
+    const c = ctx.strokeStyle, own = c !== "#fa9549";
+    if (fol) return;
+    if (own && id != null && id === this.hoverId) this.rung.push({ x: s.x, y: s.y, sel: false, color: "#fa9549", label });
+    this.rung.push({ x: s.x, y: s.y, sel: !own && id != null && this.picked?.id === id ? 2 : !!sel, color: c, label });
   }
-  // What's hovered or selected but out of view: an arrow on the edge of the map points to where it is (the nearest of it, if
-  // it's several things) with its name beside it, faint or strong like its ring. None while any of it is in view. A click on
-  // the selection's arrow goes there
+  // What's ringed but out of view: an arrow on the edge of the map points to where it is, with its name beside it, in the colour
+  // of its ring and faint or strong like it. Several things: an arrow each, those of a colour that lie the same way sharing one
+  // (it points at the nearest and says how many they are), so that a crowd is six arrows at most, and one of many colours about
+  // twelve between them. A click on a strong one goes there
   edges(r) {
     const ctx = this.ctx, cx = r.width / 2, cy = r.height / 2, m = 2, v = this.view;   // m: its tip is right at the edge
-    this.aims = [];
-    for (const sel of [false, true, 2]) {   // hovered, selected, and the player who's picked
-      const t = this.rung.filter(o => o.sel === sel), d = o => Math.hypot(o.x - cx, o.y - cy);
-      if (!t.length || t.some(o => o.x >= 0 && o.y >= 0 && o.x <= r.width && o.y <= r.height)) continue;
-      const o = t.reduce((a, b) => d(a) <= d(b) ? a : b), dx = o.x - cx, dy = o.y - cy;
-      const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), side = (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9);
-      let x = cx + dx * k, y = cy + dy * k;
-      // behind the note or the legend it can't be seen or clicked: under the note then, and next to the legend on whichever side is nearer and has room
-      const lg = this.covered(r), gap = 14;
-      y = Math.max(y, lg.top && lg.top + 2);
-      if (x < lg.x + gap && y < lg.y + gap) {
-        const right = lg.x + gap - x, below = lg.y + gap - y, fitsR = lg.x + 40 < r.width, fitsB = lg.y + 40 < r.height;
-        if (fitsR && (right <= below || !fitsB)) x += right; else if (fitsB) y += below;
+    const d = o => Math.hypot(o.x - cx, o.y - cy), turn = (a, b) => Math.abs((a - b + 540) % 360 - 180), lg = this.covered(r), gap = 14;
+    const groups = new Map();   // strength and colour -> what's out of view, the nearest first
+    for (const o of this.rung) if (o.x < 0 || o.y < 0 || o.x > r.width || o.y > r.height) { const k = o.sel + o.color; groups.get(k)?.push(o) || groups.set(k, [o]); }
+    // the selection's first, then what goes with it, the picked player's, and what's only hovered: each beside those before it
+    const rank = g => (g[0].sel ? 0 : 4) + (g[0].sel === 2 ? 2 : g[0].color !== "#fa9549");
+    const all = [...groups.values()], most = g => Math.max(2, Math.min(6, Math.floor(12 / all.filter(o => !o[0].sel === !g[0].sel).length)));   // (hovering doesn't re-bunch the selection's)
+    const arrows = [], tags = []; this.aims = [];
+    for (const g of all.sort((a, b) => rank(a) - rank(b))) {
+      for (const o of g) o.th = Math.atan2(o.y - cy, o.x - cx) * 180 / Math.PI;
+      g.sort((a, b) => d(a) - d(b));
+      let bunch;
+      for (let a = 5; ; a *= 2) {   // (5°: on top of each other. Wider until they're few)
+        bunch = []; for (const o of g) { const c = bunch.find(c => turn(c.o.th, o.th) < a); if (c) c.n++; else bunch.push({ o, n: 1 }); }
+        if (bunch.length <= most(g)) break;
       }
-      // the player's on top of the selection's: beside it, along the edge towards the middle
-      // (the other way if that's behind the legend)
-      const by = sel === 2 && this.aims.find(a => Math.hypot(a.tx - x, a.ty - y) < 26);
-      if (by && side) y = by.ty + (by.ty < cy || x < lg.x + gap && by.ty - 26 < lg.y + gap ? 26 : -26);
-      else if (by) x = by.tx + (by.tx < cx || y < lg.y + gap && by.tx - 26 < lg.x + gap ? 26 : -26);
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx)); ctx.globalAlpha = sel ? 1 : 0.5;
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-21, -10); ctx.lineTo(-16, 0); ctx.lineTo(-21, 10); ctx.closePath();
-      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke(); ctx.fillStyle = "#fa9549"; ctx.fill(); ctx.restore();
-      if (o.label) this.tag(o.label, w => side ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
-        : [Math.max(y - Math.sign(dy) * 38 < lg.y + gap ? lg.x + 4 : 4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * (by ? 62 : 38)], sel);
-      if (sel) this.aims.push({ tx: x, ty: y, x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y }, frame: sel === 2 && (() => this.locate(this.picked?.id, true)) });
+      for (const { o, n } of bunch) {
+        const dx = o.x - cx, dy = o.y - cy, sel = o.sel;
+        const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), side = (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9);
+        let x = cx + dx * k, y = cy + dy * k;
+        // behind the note or the legend it can't be seen or clicked: under the note then, and next to the legend on whichever side is nearer and has room
+        y = Math.max(y, lg.top && lg.top + 2);
+        if (x < lg.x + gap && y < lg.y + gap) {
+          const right = lg.x + gap - x, below = lg.y + gap - y, fitsR = lg.x + 40 < r.width, fitsB = lg.y + 40 < r.height;
+          if (fitsR && (right <= below || !fitsB)) x += right; else if (fitsB) y += below;
+        }
+        // on top of another: the same thing's (the hovered one of the selection) isn't drawn; else beside it, along the edge
+        // towards the middle (the other way if that's behind the legend)
+        let by, moved = false, same = false;
+        for (let i = 0; i < 4 && (by = arrows.find(a => Math.hypot(a.tx - x, a.ty - y) < 26)); i++) {
+          if (by.o.x === o.x && by.o.y === o.y) { same = true; break; }
+          moved = true;
+          if (side) y = by.ty + (by.ty < cy || x < lg.x + gap && by.ty - 26 < lg.y + gap ? 26 : -26);
+          else x = by.tx + (by.tx < cx || y < lg.y + gap && by.tx - 26 < lg.x + gap ? 26 : -26);
+        }
+        if (same) continue;
+        arrows.push({ o, n, tx: x, ty: y, dx, dy, side, moved });
+        if (sel) this.aims.push({ tx: x, ty: y, x: x - dx / d(o) * 10, y: y - dy / d(o) * 10, to: { s: v.s, ox: v.ox + cx - o.x, oy: v.oy + cy - o.y }, frame: sel === 2 && (() => this.locate(this.picked?.id, true)) });
+      }
     }
+    for (const { o, n, tx: x, ty: y, dx, dy, side, moved } of arrows.reverse()) {   // (the selection's on top)
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx)); ctx.globalAlpha = o.sel ? 1 : 0.5;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-21, -10); ctx.lineTo(-16, 0); ctx.lineTo(-21, 10); ctx.closePath();
+      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.stroke(); ctx.fillStyle = o.color; ctx.fill(); ctx.restore();
+      if (n > 1 || o.label) tags.push([n > 1 ? "×" + n : o.label, w => side ? [dx < 0 ? x + 28 : x - 28 - w, Math.max(14, Math.min(r.height - 14, y))]   // beside the arrow, inside the map
+        : [Math.max(y - Math.sign(dy) * 38 < lg.y + gap ? lg.x + 4 : 4, Math.min(r.width - w - 4, x - w / 2)), y - Math.sign(dy) * (moved ? 62 : 38)], o.sel, o.color]);
+    }
+    const put = [];   // names don't cover each other: the selection's first
+    for (const t of tags.reverse()) this.tag(...t, b => !put.some(q => b.x < q.x + q.w && q.x < b.x + b.w && b.y < q.y + q.h && q.y < b.y + b.h) && put.push(b));
   }
   // what lies over the map (canvas px): the note, all along the top down to `top`, and the legend, the top-left corner out to x, y
   covered(r) {
     const n = this.canvas.parentElement.querySelector(".mv-note").getBoundingClientRect(), b = this.lgEl.getBoundingClientRect();   // (no size when hidden)
     return { top: n.height ? n.bottom - r.top : 0, x: b.height ? b.right - r.left : -99, y: b.height ? b.bottom - r.top : -99 };
   }
-  // a name in a box: next to a hovered marker, or to an arrow on the edge. at(its width) -> [left, middle]
-  tag(text, at, strong) {
+  // a name in a box, edged in the colour of its ring: next to a hovered marker, or to an arrow on the edge. at(its width) -> [left, middle];
+  // room(its box): false to leave it out
+  tag(text, at, strong, color, room) {
     const ctx = this.ctx; ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
     const w = ctx.measureText(text).width, [x, y] = at(w + 12);
+    if (room && !room({ x, y: y - 10, w: w + 12, h: 20 })) return;
     ctx.fillStyle = "rgba(13,16,19,.92)"; ctx.fillRect(x, y - 10, w + 12, 20);
-    ctx.strokeStyle = strong ? "#fa9549" : "rgba(250,149,73,.6)"; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - 9.5, w + 11, 19);
+    ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.globalAlpha = strong ? 1 : 0.6; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - 9.5, w + 11, 19); ctx.globalAlpha = 1;
     ctx.fillStyle = "#fff"; ctx.fillText(text, x + 6, y);
   }
   // the point of a belt or pipe network's lines nearest the middle of the view: it stands for the network there, as a ring does for a marker
@@ -1614,7 +1699,7 @@ class MapView {
     for (const [p, s, l, rad] of emph) { ring(p, s, rad); this.mark(p, s, l, rad, 1); }   // above the rest
     for (const [p, s, l, rad] of marked) {   // hovered: on top, with its label
       ring(p, s, rad); this.mark(p, s, l, rad, 1);
-      if (p.label) this.tag(p.label, () => [s.x + rad + 10, s.y], isSel(p));
+      if (p.label) this.tag(p.label, () => [s.x + rad + 10, s.y], isSel(p), this.emphasis?.get(p.id));
     }
     const placed = [];   // name labels already drawn this frame (they stack instead of overlapping)
     for (const [p, s, l, rad] of top) {   // e.g. players: above everything, full strength, name always shown
@@ -1640,7 +1725,7 @@ class MapView {
     if (goal) for (const [p, s, l, rad] of top) if (l.key === "players" && !p.offline && p.id !== goal.id) this.drawWay(r, s, rad, wayTo(p, goal), placed);
     // a network that's selected or hovered counts as ringed (not the networks of a selected storage or pump: that's what is selected)
     if (this.opts.logistics) for (const [id, sel] of [...[].concat(this.opts.highlight?.() ?? []).map(id => [id, true]), [this.hoverNet, false]]) {
-      const s = id != null && this.netSpot(id, r); if (s) this.rung.push({ ...s, sel, label: Logistics.byId?.get(id)?.kind === "pipe" ? "Pipe network" : "Belt network" });
+      const s = id != null && this.netSpot(id, r); if (s) this.rung.push({ ...s, sel, color: "#fa9549", label: Logistics.byId?.get(id)?.kind === "pipe" ? "Pipe network" : "Belt network" });
     }
     this.drawCoords(r);
     this.edges(r);
@@ -1792,5 +1877,5 @@ class MapView {
   }
 }
 
-const NET_KEYS = () => Vehicles.networkLayers().map(l => l.key);
+const NET_KEYS = () => Vehicles.networkLayers().filter(l => !l.always).map(l => l.key);   // (not Problem: it shows nothing on its own)
 SOURCES.push(Players, Logistics, PowerNet, Storage, Hyper, FactorySrc, VehSrc, ResSrc);

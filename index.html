@@ -14,6 +14,10 @@
     --serious: #ec835a; --track: #2f3540;
     /* chart series (categorical slots 1-4, dark steps validated against --panel for CVD separation) */
     --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    /* what goes with the selection, on every tab: rings and arrows on the maps, row edges, and the charts and bars that tell the
+       two apart. related: it goes with it (a vehicle's stops, the storage on a network); produce: it makes, supplies or feeds it;
+       consume: it uses it or is fed by it. None is orange: that's what is hovered or selected itself */
+    --related: var(--s1); --produce: var(--s1); --consume: var(--s3);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -76,6 +80,8 @@
   .cargo-pop .mp-sub { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 2px; font-size: 13px; }
   .cargo-pop .row small { font-weight: 400; color: var(--muted); font-size: 11px; }
   .cargo-pop .row span .icon { vertical-align: -3px; margin-right: 5px; }
+  .cargo-pop .pop-full, .cargo-pop .pop-full * { white-space: normal; overflow: visible; -webkit-line-clamp: none; }   /* what's cut where it is: here in full */
+  .cargo-pop .pop-full > div { flex: 1; min-width: 0; } .cargo-pop .pop-full .icon { margin: 0 4px 0 0; vertical-align: -4px; } .cargo-pop .pop-full .io .icon { margin-left: 4px; }
   .cargo-pop .row.mp-hi b { color: var(--accent); }
   /* machine hover: why it isn't at 100% (right under the title) */
   .cargo-pop .mp-why { margin: 0 9px 6px; padding: 3px 8px; border-radius: 4px; border-left: 3px solid var(--c); font-weight: 600; color: var(--c);
@@ -100,7 +106,8 @@
           border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font: inherit; font-size: 12px; height: 26px; }
   .f-input::placeholder { color: #6b7380; }
   .f-input:focus, .f-multi:focus { outline: none; border-color: var(--accent); }
-  .f-active { border-color: var(--accent); color: var(--accent); }
+  .f-active, button.b.clear:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+  .f-input:not(:placeholder-shown) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-dim); padding-right: 26px; }   /* something is typed in it: it's filtering */
   .f-multi { text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .f-multi::after { content: "▾"; color: var(--muted); }
 
@@ -136,12 +143,15 @@
   .muted { color: var(--muted); }
   .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
   .s-moving { background: #5fcf8022; color: var(--ok); }
-  .s-docking { background: #5fa8ef22; color: var(--info); }
+  .s-docking, .s-full { background: #5fa8ef22; color: var(--info); }
   .s-stopped { background: #8c94a122; color: var(--muted); }
   .s-driven { background: #c39cf722; color: var(--driven); }
   .s-error { background: #ef5f5f22; color: var(--bad); }
+  .s-serious { background: #ec835a22; color: var(--serious); }
   #tab-vehicles td { line-height: 1.35; } #tab-vehicles .fixed td { white-space: normal; } #tab-vehicles .fixed td .with-icon, #tab-vehicles .fixed td.cargo { white-space: nowrap; }
   .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  #tab-vehicles .fixed td .with-icon .clamp { white-space: normal; }   /* a station's fuel: its name may take two lines */
+  #tab-vehicles .card-head .hint { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* and how many there are: never a second line */
   .type { display: inline-flex; align-items: center; gap: 7px; }
   .vimg { width: 28px; height: 28px; object-fit: contain; margin: -6px 0; flex: none; }
   .popover .vimg { width: 24px; height: 24px; margin: -4px 0; }
@@ -206,6 +216,11 @@
   .seg button:hover { color: var(--text); background: var(--panel-3); }
   .seg button.on { color: var(--text); background: var(--accent-dim); box-shadow: inset 0 -2px 0 var(--accent); }
   .seg button.hl:not(.on) { color: var(--text); background: var(--accent-hover); box-shadow: inset 0 -2px 0 #fa954980; }
+  /* scrolled sideways until the chosen one is out of sight: an arrow at that edge points to it, shaped and coloured as the maps' edge arrows (segArrow) */
+  .seg-left, .seg-right { position: relative; cursor: pointer; }
+  .seg-left::before, .seg-right::before { content: ""; position: absolute; top: 1px; height: calc(100% - 2px); width: 38px; border-radius: 6px 0 0 6px; background: linear-gradient(to right, var(--panel-2) 62%, transparent); }
+  .seg-left::after, .seg-right::after { content: ""; position: absolute; top: 50%; width: 15px; height: 14px; margin-top: -7px; background: var(--accent); clip-path: polygon(100% 50%, 0 0, 24% 50%, 0 100%); }
+  .seg-left::before { left: 1px; } .seg-left::after { left: 8px; transform: scaleX(-1); } .seg-right::before { right: 1px; transform: scaleX(-1); } .seg-right::after { right: 8px; }
   .seg button .n { color: var(--muted); font-size: 11px; }
   .seg button .sw { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
@@ -244,6 +259,7 @@
   .icon { width: 24px; height: 24px; object-fit: contain; flex: none; vertical-align: middle; }
   .icon.sm { width: 18px; height: 18px; }
   .with-icon { display: inline-flex; align-items: center; gap: 8px; }
+  .with-icon.cut { display: flex; } .with-icon.cut > span { flex: 1 1 0; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; text-align: left; }   /* a name shows as far as it fits */
   h2.with-icon { display: flex; } h2.with-icon .icon { width: 28px; height: 28px; }
   .sub { font-size: 11px; }
   .u { font-size: 11px; }
@@ -257,21 +273,37 @@
   table.dt tr.filter-row th { position: sticky; top: var(--head1); z-index: 2; cursor: default; text-transform: none; letter-spacing: 0; }
   table.dt .f-multi .sw, table.dt td .sw, .popover .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   table.dt.fixed td { overflow: hidden; text-overflow: ellipsis; }
+  /* Safari gives any text cut with "…" a tooltip of its own, on top of the card that says it in full. Not when a block comes after the text */
+  table.dt.fixed td::after, tr.sort-row th::after, .with-icon.cut > span::after, .rel-name::after, .kvrow > span::after, .step span::after, #tab-vehicles .card-head .hint::after,
+  .g-world #pgNodeFilter:not(:has(.b))::after, .g-world #pgNodeFilter b::after { content: ""; display: block; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
-  /* rows related to the clicked item: blue edge = makes it, orange = uses it */
-  table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }
-  table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--s2); }
-  .focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 8px; }
-  .focus-bar:empty { display: none; }
-  .focus-bar .key { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid; display: inline-block; }
-  .focus-bar .key.make { border-color: var(--s1); } .focus-bar .key.use { border-color: var(--s2); margin-left: 6px; }
-  .focus-bar .b { margin-left: auto; }
+  /* rows that go with what's selected, edged in the colour they're ringed in on the map: blue = makes it (or just goes with it), green = uses it */
+  table.dt tr.rel td:first-child { box-shadow: inset 4px 0 0 var(--related); }
+  table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--produce); }
+  table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--consume); }
+  /* a table's selection filter, in its card's head: the icon and name of what its rows go with, and an × to drop it (see
+     DataTable.relate). It has the room that's left on the line, cut with "…": the head never grows a line for it */
+  .card-head .rel-chip { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .card-head .rel-chip:empty { display: none; }
+  .rel-chip .rel-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rel-chip .icon { vertical-align: -3px; margin-right: 5px; }
+  /* the × that drops a filter: after a table's selection chip, and after a search box with something typed in it. Orange, as everything
+     that's filtering is (a tile that's on, a column's filter, Clear filters when there's something to clear): a filter left on is easy to forget */
+  button.x { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--accent); border-radius: 50%; background: var(--accent-dim); color: var(--accent);
+             font: inherit; font-size: 13px; line-height: 1; cursor: pointer; position: relative; }
+  button.x::after { content: ""; position: absolute; inset: -9px; }   /* a finger's width to tap */
+  button.x:hover { background: var(--accent-sel); }
+  .f-input + .x { margin-left: -23px; vertical-align: middle; } .f-input:placeholder-shown + .x { display: none; }
+  .rel-chip .key { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid; display: inline-block; vertical-align: -1px; margin-right: 4px; }
+  .rel-chip .key { margin-left: 6px; } .rel-chip .key.make { border-color: var(--produce); } .rel-chip .key.use { border-color: var(--consume); }
   .f-multi.pick { width: auto; min-width: 150px; max-width: 220px; }
   .popover label .icon.sm { margin: -2px 0; }
   table.dt .io { white-space: nowrap; line-height: 1.5; }
   table.dt .io .icon.sm { margin: 0 2px 0 4px; }
   table.dt .stuck { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
   table.dt .stuck .icon.sm { margin: 0 2px 0 0; vertical-align: -3px; }
+  .lg-nets tr.sort-row th { white-space: pre-line; line-height: 1.1; padding-top: 2px; padding-bottom: 2px; } .lg-nets .f-multi { min-width: 0; }   /* a header may be two lines, so a column of small numbers can be narrow */
+  .lg-nets td > .icon.sm { margin: -3px 5px -3px 0; vertical-align: -3px; }   /* a building's icon before its line: no taller a line for it */
 
   /* table + map side by side (map below on narrow screens) */
   .split { display: grid; grid-template-columns: 1fr; gap: 12px; }
@@ -301,7 +333,7 @@
              padding: 5px 6px 5px 10px; border-radius: 6px; font-size: 12px; background: rgba(13,16,19,.88); border: 1px solid var(--accent); }
   .mv-note[hidden] { display: none; }
   .mv-note .b { margin-left: auto; height: 24px; padding: 0 10px; font-size: 12px; }
-  .f-multi.mv-layers { width: auto; min-width: 130px; height: 28px; }
+  .f-multi.mv-layers { width: auto; min-width: 130px; height: auto; padding: 5px 6px; }   /* as tall as the buttons around it */
   .mv-menu { z-index: 40; min-width: 220px; }
   .mv-menu .mv-sw { width: 16px; display: inline-flex; justify-content: center; }
   .mv-menu .mv-sw i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
@@ -406,11 +438,12 @@
 
   /* expand-to-full-screen button and state */
   .has-xp { position: relative; }
-  .xp-btn { position: absolute; top: 8px; right: 8px; z-index: 4; width: 26px; height: 26px; display: grid; place-items: center;
-            background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; padding: 0; opacity: .75; }
-  .xp-btn:hover { color: var(--accent); border-color: var(--accent); opacity: 1; }
-  .card.has-xp > .card-head { padding-right: 34px; }
-  .card.has-xp > .mapview .mv-head { padding-right: 34px; }
+  /* a button.b, so it's the size of the Clear filters or the map's buttons it sits beside, and level with them (the empty ::before gives it their line of text) */
+  button.xp-btn { position: absolute; top: 10px; right: 8px; z-index: 4; width: 29px; padding: 5px 0; display: flex; align-items: center; justify-content: center; color: var(--muted); opacity: .75; }
+  button.xp-btn::before { content: "\200b"; }
+  button.xp-btn:hover { color: var(--accent); opacity: 1; }
+  .card.has-xp > .card-head { padding-right: 37px; }
+  .card.has-xp > .mapview .mv-head { padding-right: 37px; }
   body.xp-open { overflow: hidden; }
   body.xp-open::before { content: ""; position: fixed; inset: 0; background: rgba(8, 10, 13, .72); z-index: 14; }
   .xp-on { position: fixed !important; inset: 14px; z-index: 15; margin: 0 !important; display: flex !important; flex-direction: column;
@@ -749,19 +782,39 @@ function showPopAt(html, x, y) {
   cargoPop.style.top = (y + 18 + r.height > innerHeight ? Math.max(8, y - r.height - 10) : y + 18) + "px";
 }
 
-// ---- cut-off text ------------------------------------------------------------------
-// Any text shortened with "…" (table cells and headers, bar labels, tiles, phase names) shows in full on hover.
-// The Production machine rows have their own richer hover popup, so they're skipped.
-const CLIPPABLE = ".clamp, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
-document.addEventListener("mousemove", e => {
-  if (e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
-  const el = e.target.closest(CLIPPABLE);
-  const clipped = el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
-  if (clipped && el.textContent.trim()) {
-    const html = `<div class="row"><span>${esc(el.textContent.replace(/\s+/g, " ").trim())}</span></div>`;
-    cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY);
-  } else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
-});
+// ---- hover popups ------------------------------------------------------------------
+// What's under the mouse says more in a popup card like the maps', not in the browser's slow, plain tooltip:
+//  - a table column: what its header means (title), or more about a cell (tip(row, td) -> html)
+//  - anything with data-tip="…" or title="…": its lines, a tile's under its label
+//  - any text shortened with "…" (table cells and headers, bar labels, tiles, phase names): in full
+// The maps have their own richer hover popups, so they're skipped.
+const CLIPPABLE = ".clamp, .rel-name, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
+// what's cut, in full: as it is where it's cut (its icons, a line each), with nothing to drag or click
+const popFull = el => { const c = el.cloneNode(true); for (const x of c.querySelectorAll(".rz, .arrow, button, input")) x.remove(); return `<div class="row pop-full"><div>${c.innerHTML}</div></div>`; };
+let popAt = null;   // where the mouse last moved
+function hoverPop(e, show = true) {
+  for (let t = e.target; (t = t.closest("[title]"));) {   // a title becomes a data-tip, so the browser's own tooltip never joins a card (the richer ones neither)
+    if (!t.textContent.trim()) t.ariaLabel ||= t.title;   // (a button that's only an icon keeps its name)
+    t.dataset.tip = t.title; t.removeAttribute("title");
+  }
+  if (!show || e.target.closest("canvas, .popover, .cargo-pop")) return;
+  const el = e.target.closest(CLIPPABLE), own = e.target.closest("[data-tip]"), tip = own?.dataset.tip, label = tip && own.querySelector(".t-label");
+  const cell = !e.target.closest(".rz") && e.target.closest("table.dt td, tr.sort-row th"), col = cell && cell.closest("table").dt?.cols[cell.cellIndex];
+  const html = !e.buttons && (   // (not while something is dragged)
+    col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row)) ||
+    tip && (label ? Pop.head(label.textContent.trim()) : "") + tip.split("\n").map(l => Pop.note(esc(l), l[0] !== "⚠" ? "" : own.classList.contains("bad") ? "bad-text" : "warn-text")).join("") ||
+    el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) && el.textContent.trim() && popFull(el));
+  if (html) { cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY); }
+  else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
+}
+// the × after a search box empties it, as deleting what's typed would
+document.addEventListener("click", e => { const inp = e.target.closest(".f-input + .x")?.previousElementSibling; if (inp) { inp.value = ""; inp.dispatchEvent(new Event("input", { bubbles: true })); inp.focus({ preventScroll: true }); } });
+document.addEventListener("mousemove", e => hoverPop(popAt = e));
+document.addEventListener("mouseover", e => hoverPop(e, false));   // (what's redrawn under a mouse that stays put)
+// while the mouse rests on it the card keeps up with what it's about; scrolling puts it away until the mouse moves again,
+// and so does a finger (a tap's own mouse events come after it, so a tapped hint still shows)
+every(() => { const el = document.elementFromPoint(popAt.clientX, popAt.clientY); if (el) hoverPop({ target: el, clientX: popAt.clientX, clientY: popAt.clientY }); }, 1000, () => cargoPop.dataset.clip);
+for (const t of ["wheel", "touchstart"]) addEventListener(t, () => { if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); } }, { passive: true, capture: true });
 
 // ---- expand any panel to full screen ------------------------------------------------
 // Every panel gets a button in its top-right corner that makes it fill the
@@ -773,7 +826,7 @@ function addExpanders() {
     if (el.querySelector(":scope > .xp-btn")) continue;
     el.classList.add("has-xp");
     const b = document.createElement("button");
-    b.className = "xp-btn"; b.type = "button"; b.title = "Expand to full screen"; b.innerHTML = XP_ICON.open;
+    b.className = "b xp-btn"; b.type = "button"; b.title = "Expand to full screen"; b.innerHTML = XP_ICON.open;
     el.prepend(b);
   }
 }

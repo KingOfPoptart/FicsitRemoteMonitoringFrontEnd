@@ -22,23 +22,9 @@ const Power = (() => {
   const saveUi = () => { try { localStorage.setItem("pw.ui2", JSON.stringify(ui)); } catch {} };
   let chart, battChart, unitTable, map;
   let hideGridTip = () => {}, refreshGridTip = () => {};
-  let tilePointer = null;
   let hoverGridId = null;   // grid temporarily highlighted in the picker while the map hovers a power item
   const root = $("tab-power");
   const mw = v => `${v < 0 ? "−" : ""}${fmtNum(Math.abs(v), Math.abs(v) < 100 ? 1 : 0)} <small>MW</small>`;
-
-  function hideTileTip() {
-    tilePointer = null;
-    if (cargoPop.dataset.powerTile) { delete cargoPop.dataset.powerTile; hideCargoPop(); }
-  }
-  function refreshTileTip() {
-    if (!tilePointer) return;
-    const tile = document.elementFromPoint(tilePointer.x, tilePointer.y)?.closest("#wTiles .tile");
-    if (!tile || root.hidden) return hideTileTip();
-    const lines = tile.dataset.tip.split("\n").map(line => Pop.note(esc(line), line.startsWith("⚠") ? (tile.classList.contains("bad") ? "bad-text" : "warn-text") : "")).join("");
-    cargoPop.dataset.clip = ""; cargoPop.dataset.powerTile = "1";
-    showPopAt(Pop.head(tile.querySelector(".t-label").textContent.trim()) + lines + Pop.note(esc(tile.dataset.action)), tilePointer.x, tilePointer.y);
-  }
 
   // ---- data ----------------------------------------------------------------------------------
   // the selected grid, or (All grids) every grid added together; batteries weighted by capacity
@@ -183,7 +169,7 @@ const Power = (() => {
   // Each switch joins two circuits. Its sides are what each circuit can reach through the OTHER switches that are on
   // (so a switch that's off still shows what it would connect). The side with generators is where power comes from;
   // the other side is what the switch controls. Priority switches: 0 = "Undefined" (shed first), then 8 … 1.
-  const SIDE_COLOR = { feed: "#5fa8ef", ctrl: "#fa9549" };   // ring colours on the map: supply side blue, controlled orange
+  const SIDE_COLOR = { feed: "var(--produce)", ctrl: "var(--consume)" };   // ring colours on the map: the supply side as what produces, the controlled side as what consumes
   const prioLabel = p => p < 0 ? "–" : p === 0 ? "Undefined" : String(p);
   const shedRank = p => p < 0 ? 99 : p === 0 ? 0 : 9 - p;   // order a short grid turns priority switches off in
   function sideOf(start, skip) {
@@ -237,6 +223,9 @@ const Power = (() => {
   function setPreview(s) { if (!same(s, preview)) { preview = s; emphasize(); } }
   function select(s) {
     sel = s; preview = null;
+    // a Generation bar or a Grid layout chip of generators: the table lists them (a generator or a switch is a row of it already)
+    const name = s?.name || s?.type, test = name && (r => r.kind === "gen" && r.type === name && (s.kind === "bar" ? s.gen : r.pi?.CircuitID === s.circuit));
+    if (!s || name) unitTable.relate(name && unitTable.rows?.some(test) && { test, html: `${icon(name, "icon sm")}<b>${esc(name)}</b>` });
     render();
   }
   function pick(s, fromMap = false) {
@@ -244,7 +233,7 @@ const Power = (() => {
       pick: () => { select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
       frame: () => { if (s.kind === "sw") map.locate(s.id); else { preview = null; emphasize(); map.fitEmphasis(); } } });   // a switch itself, not all it feeds
   }
-  // a switch: the supply side blue and the controlled side orange
+  // a switch, ringed like anything selected, and its two sides
   function sides(row) {
     const em = new Map();
     if (!row) return em;
@@ -252,7 +241,7 @@ const Power = (() => {
       if (p.circuits.some(c => row.ctrl.circuits.has(c))) em.set(p.id, SIDE_COLOR.ctrl);
       else if (p.circuits.some(c => row.feed.circuits.has(c))) em.set(p.id, SIDE_COLOR.feed);
     }
-    em.set(row.id, "#ffffff");
+    em.set(row.id, "#fa9549");
     return em;
   }
   // a Grid layout chip: the matching buildings, or poles, on its circuit
@@ -314,7 +303,7 @@ const Power = (() => {
   };
   const usePop = u => { const pi = u.PowerInfo || {}, off = noPower(pi), on = pi.PowerConsumed > 0.11;
     return Pop.head(u.Name, { id: shortId(u.ID), sub: u.PlayerName ? `worn by ${esc(u.PlayerName)}` : "uses power", status: off ? "No power" : on ? "Drawing power" : "Idle",
-                              color: off ? "var(--bad)" : on ? POWER_COLOR : "var(--muted)" }) + (Pop.powerWhy(pi) || (off ? Pop.why("bad", "No power: nothing is reaching it from its grid") : "")) +
+                              color: off ? "var(--bad)" : on ? POWER_COLOR : "var(--muted)" }) + Pop.powerWhy(pi, off) +
       Pop.sec("Power") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.gridWhere(pi.CircuitID, u.location); };
 
   async function pollHistory() {
@@ -347,17 +336,16 @@ const Power = (() => {
     const maxTip = `${maxLoad === Infinity ? "over" : `${pct(maxLoad * 100)} of`} max capacity${maxOver ? `\n⚠ ${fmtNum(g.PowerMaxConsumed - cap)} MW over present capacity if everything runs at once` : " if every machine ran at once"}`;
     const batteryTip = !hasBatt ? "No Power Storage on this grid" : `${fmtNum(g.BatteryPercent / 100 * g.BatteryCapacity, 1)} MWh of ${fmtNum(g.BatteryCapacity)} MWh (${flow < -0.05 ? `draining ${fmtNum(-flow, 1)} MW · empty in ${g.BatteryTimeEmpty ?? ""}` : g.BatteryPercent >= 99.95 ? "full" : flow < 0.05 ? "idle" : flow > 0 ? `charging ${fmtNum(flow, 1)} MW · full in ${g.BatteryTimeFull ?? ""}` : `draining ${fmtNum(-flow, 1)} MW · empty in ${g.BatteryTimeEmpty ?? ""}`})`;
     $("wTiles").innerHTML = `
-      <div class="tile click" data-jump="wUseCard" data-tip="${esc(consumptionTip)}" data-action="Click to show what's using the power"><div class="t-label">Consumption</div><div class="t-val">${mw(g.PowerConsumed)}</div>
+      <div class="tile click" data-jump="wUseCard" data-tip="${esc(consumptionTip)}\nClick to show what's using the power"><div class="t-label">Consumption</div><div class="t-val">${mw(g.PowerConsumed)}</div>
         ${unk ? "" : `<div class="t-sub">${bar(load, loadColor)}</div>`}</div>
-      <div class="tile click" data-jump="wGenCard" data-tip="What generators put out now" data-action="Click to show what's generating the power"><div class="t-label">Production</div><div class="t-val">${mw(g.PowerProduction)}</div></div>
-      <div class="tile click" data-jump="wGensCard" data-tip="${esc(capacityTip)}" data-action="Click to show every generator, with fuel and status"><div class="t-label">Capacity</div><div class="t-val">${unk ? `<span class="muted">–</span>` : mw(cap)}</div></div>
-      <div class="tile click${headroom < 0 ? " bad" : ""}" data-jump="wChartCard" data-tip="${esc(headroomTip)}" data-action="Click to show power over time"><div class="t-label">${headroom < 0 ? `<span class="bad-text">⚠</span> ` : ""}Headroom</div><div class="t-val">${headroom == null ? `<span class="muted">–</span>` : mw(headroom)}</div></div>
-      <div class="tile click${maxOver ? " warn" : ""}" data-jump="wUseCard" data-tip="${esc(maxTip)}" data-action="Click to show max consumption by building type (lighter bars)"><div class="t-label">${maxOver ? `<span class="warn-text">⚠</span> ` : ""}Max consumption</div><div class="t-val">${mw(g.PowerMaxConsumed)}</div>
+      <div class="tile click" data-jump="wGenCard" data-tip="What generators put out now\nClick to show what's generating the power"><div class="t-label">Production</div><div class="t-val">${mw(g.PowerProduction)}</div></div>
+      <div class="tile click" data-jump="wGensCard" data-tip="${esc(capacityTip)}\nClick to show every generator, with fuel and status"><div class="t-label">Capacity</div><div class="t-val">${unk ? `<span class="muted">–</span>` : mw(cap)}</div></div>
+      <div class="tile click${headroom < 0 ? " bad" : ""}" data-jump="wChartCard" data-tip="${esc(headroomTip)}\nClick to show power over time"><div class="t-label">${headroom < 0 ? `<span class="bad-text">⚠</span> ` : ""}Headroom</div><div class="t-val">${headroom == null ? `<span class="muted">–</span>` : mw(headroom)}</div></div>
+      <div class="tile click${maxOver ? " warn" : ""}" data-jump="wUseCard" data-tip="${esc(maxTip)}\nClick to show max consumption by building type (lighter bars)"><div class="t-label">${maxOver ? `<span class="warn-text">⚠</span> ` : ""}Max consumption</div><div class="t-val">${mw(g.PowerMaxConsumed)}</div>
         <div class="t-sub">${bar(maxLoad, maxLoadColor)}</div></div>
-      <div class="tile click" data-jump="wGensCard" data-tip="Theoretical maximum capacity of every connected generator" data-action="Click to show every generator, with fuel and status"><div class="t-label">Max capacity</div><div class="t-val">${mw(max)}</div></div>
-      <div class="tile click" data-jump="wChartCard" data-tip="${esc(batteryTip)}" data-action="Click to show battery charge over time"><div class="t-label">Batteries</div>${hasBatt ? `<div class="t-val">${pct(g.BatteryPercent)}</div>
+      <div class="tile click" data-jump="wGensCard" data-tip="Theoretical maximum capacity of every connected generator\nClick to show every generator, with fuel and status"><div class="t-label">Max capacity</div><div class="t-val">${mw(max)}</div></div>
+      <div class="tile click" data-jump="wChartCard" data-tip="${esc(batteryTip)}\nClick to show battery charge over time"><div class="t-label">Batteries</div>${hasBatt ? `<div class="t-val">${pct(g.BatteryPercent)}</div>
         <div class="t-sub">${bar(g.BatteryPercent / 100, "var(--s3)")}</div>` : `<div class="t-val muted">none</div>`}</div>`;
-    if (tilePointer) requestAnimationFrame(refreshTileTip);
     const tot = k => groups.reduce((a, x) => a + x[k], 0);
     $("statsPower").innerHTML = `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>MW used</span><span class="stat"><b>${fmtNum(tot("PowerCapacity"))}</b>MW capacity</span>` +
       (groups.length > 1 ? `<span class="stat"><b>${groups.length}</b>grids</span>` : "") +
@@ -394,6 +382,8 @@ const Power = (() => {
       ...groups.map(g => ({ v: String(g.CircuitGroupID), label: `${g.FuseTriggered ? "⚠ " : ""}${esc(gridName(g))}` }))],
       o => o.v === String(grid().CircuitGroupID)));
     for (const b of $("wGrids").querySelectorAll("button")) b.setAttribute("aria-describedby", "wGridTip");
+    const seg = $("wGrids").querySelector(".seg");   // a selector that's new on screen starts with the chosen grid in the middle, as far as it scrolls
+    if (seg?.offsetParent && !seg.centred) { seg.centred = true; seg.scrollLeft = segArrow(seg); }
     paintGridPickerHover();   // setSeg rewrites classes; keep the map-hover highlight
   }
 
@@ -528,7 +518,7 @@ const Power = (() => {
       label: `<span class="with-icon">${icon(t.type, "icon sm")}<span>${esc(t.type)}<br><span class="muted sub">${t.on} of ${t.n} running${[...t.fuels].map(([f, r]) => ` · ${fmtRate(r)} ${esc(f)}/min`).join("")}</span></span></span>`,
       value: t.out, cap: t.cap, text: `<b>${fmtNum(t.out)}</b> <span class="muted">/ ${fmtNum(t.cap)} MW</span>`,
       title: `${t.type}: ${fmtNum(t.out, 1)} MW now of ${fmtNum(t.cap, 1)} MW capacity · click to select, double-click to go to them, triple-click to zoom`,
-    })), { color: "var(--s1)", capColor: "var(--track)" });
+    })), { color: "var(--produce)", capColor: "var(--track)" });
 
     // consumption by building type (top 10 and Hoverpacks, rest folded into Other)
     const byB = new Map();
@@ -548,7 +538,7 @@ const Power = (() => {
       label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.players?.length ? b.players.map(esc).join(", ") : `${b.n} building${b.n === 1 ? "" : "s"}`}</span></span></span>`,
       value: b.cur, cap: b.max, text: `<b>${fmtNum(b.cur, b.cur < 10 ? 1 : 0)}</b> <span class="muted">/ ${fmtNum(b.max, b.max < 10 ? 1 : 0)} MW</span>`,
       title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once${b.other ? "" : " · click to select, double-click to go to them, triple-click to zoom"}`,
-    })), { color: "var(--s2)", capColor: "var(--track)" });
+    })), { color: "var(--consume)", capColor: "var(--track)" });
     const unpowered = usage.filter(u => u.PowerInfo && u.PowerInfo.CircuitID === -1 && /Build_(Constructor|Smelter|Assembler|Foundry|Manufacturer|Refinery|Packager|Blender|HadronCollider|Converter|QuantumEncoder|Miner|WaterPump|OilPump)/.test(u.ClassName || u.ID)).length;
     $("wUnpowered").textContent = unpowered ? `⚠ ${unpowered} production building${unpowered === 1 ? " is" : "s are"} not connected to any grid.` : "";
 
@@ -618,7 +608,7 @@ const Power = (() => {
 
   function render() {
     if (!loaded || !groups.length) {
-      if (loaded) { hideTileTip(); $("wTiles").innerHTML = `<p class="muted">No power grids in this world yet.</p>`; }
+      if (loaded) { $("wTiles").innerHTML = `<p class="muted">No power grids in this world yet.</p>`; }
       return;
     }
     const g = grid();
@@ -645,7 +635,7 @@ const Power = (() => {
     unitCount();
   }
   function unitCount() {
-    const shown = unitTable.filtered, nGen = shown.filter(r => r.kind === "gen").length, nSw = shown.length - nGen;
+    const shown = unitTable.shown, nGen = shown.filter(r => r.kind === "gen").length, nSw = shown.length - nGen;
     $("wUnitCount").textContent = `${nGen} generator${nGen === 1 ? "" : "s"} · ${nSw} switch${nSw === 1 ? "" : "es"}`;
     $("wUnitClear").disabled = !unitTable.hasFilters();
   }
@@ -662,7 +652,7 @@ const Power = (() => {
               <div class="seg-group right"><span id="wRange"></span></div></div>
             <div class="w-pb"><div class="w-graphs"><div id="wChart"></div><div id="wBatt"></div></div><div class="w-battpanel" id="wBattPanel"></div></div></section>
           <section class="card w-gens" id="wGensCard"><div class="card-head"><h2>Generators &amp; switches</h2><span class="hint" id="wUnitCount"></span>
-              <button class="b" id="wUnitClear">Clear filters</button></div>
+              <button class="b clear" id="wUnitClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="wUnits"></div></section>
           <div class="w-row">
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>
@@ -710,9 +700,6 @@ const Power = (() => {
     gridTip.addEventListener("pointerenter", () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = null; });
     gridTip.addEventListener("pointerleave", deferHideGridTip);
     root.addEventListener("keydown", e => { if (e.key === "Escape") hideGridTip(); });
-    $("wTiles").addEventListener("mousemove", e => { e.stopPropagation(); tilePointer = { x: e.clientX, y: e.clientY }; refreshTileTip(); });
-    $("wTiles").addEventListener("mouseleave", hideTileTip);
-    $("wTiles").addEventListener("click", hideTileTip);
     chart = new LineChart($("wChart"), { height: 260, unit: "MW", fill: true });
     battChart = new LineChart($("wBatt"), { height: 96, unit: "MWh", fmt: v => fmtNum(v, v < 100 ? 1 : 0), fill: true });
     const pillFor = r => { const st = unitStatus(r); return `<span class="pill" style="color:${st.color};background:color-mix(in srgb, ${st.color} 14%, transparent)" title="${st.title}">${st.label}</span>`; };
@@ -746,7 +733,8 @@ const Power = (() => {
         val: r => r.kind === "gen" ? (r.fuel ? r.fuel.Amount : -1) : r.ctrl.users.length,
         cell: r => r.kind === "gen"
           ? (r.fuel ? `<span class="with-icon">${icon(r.fuel.Name, "icon sm")}<span>${fmtRate(r.fuel.Amount)} ${esc(r.fuel.Name)}${r.burn ? ` · burning ${fmtRate(r.burn)}/min` : ""}${r.sup ? `<br><span class="muted sub">water ${pct(r.water)} · ${fmtRate(r.sup.CurrentConsumed)} m³/min</span>` : ""}</span></span>` : `<span class="muted">–</span>`)
-          : `<span class="sw-feed">fed from: ${sideText(r.feed).replace(/<br>/g, ", ")}</span><br><span class="sw-ctrl">controls: ${sideText(r.ctrl).replace(/<br>/g, ", ")}</span>` },
+          : `<span class="sw-feed">fed from: ${sideText(r.feed).replace(/<br>/g, ", ")}</span><br><span class="sw-ctrl">controls: ${sideText(r.ctrl).replace(/<br>/g, ", ")}</span>`,
+        tip: r => r.kind === "sw" && switchPop(r) },
       { key: "prio", label: "Clock · priority", minW: 92,
         filter: { value: r => r.kind === "gen" ? `Clock ${Math.round(r.clock)}%` : r.priority < 0 ? "Not a priority switch" : `Priority ${prioLabel(r.priority)}`, noun: "values" }, title: "Generators: clock speed and power shards. Priority switches: group (Undefined turns off first, then 8 … 1)",
         val: r => r.kind === "gen" ? r.clock : 1000 + shedRank(r.priority),
@@ -790,11 +778,9 @@ const Power = (() => {
     });
     // hover a row: a generator is ringed on the map; a switch shows its two sides
     $("wUnits").addEventListener("mousemove", e => {
-      const { gid, sw } = e.target.closest("tr[data-gid], tr[data-sw]")?.dataset || {}, r = sw && swRow(sw);
+      const { gid, sw } = e.target.closest("tr[data-gid], tr[data-sw]")?.dataset || {};
       map.highlight(gid || null); setPreview(sw ? { kind: "sw", id: sw } : null);
-      if (r) showPopAt(switchPop(r), e.clientX, e.clientY); else hideCargoPop();
     });
-    $("wUnits").addEventListener("mouseleave", hideCargoPop);
     onLeave($("wUnits"), () => { map.highlight(null); setPreview(null); });
     onPick($("wUnits"), "tr[data-gid], tr[data-sw]", ({ dataset: d }) => pick(d.sw ? { kind: "sw", id: d.sw } : { kind: "gen", id: d.gid }));
     PowerNet.listeners.add(() => { if (loaded && groups.length) { renderLayout(grid()); renderUnits(grid()); emphasize(); refreshGridTip(); } });
@@ -851,7 +837,7 @@ const Power = (() => {
       histTimer = histTimer || every(pollHistory, 5000);
       sinkTimer = sinkTimer || every(pollSinkValues, 300000);
     },
-    hide() { hoverGridId = null; paintGridPickerHover(); hideGridTip(); hideTileTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },
+    hide() { hoverGridId = null; paintGridPickerHover(); hideGridTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },
     gridLabel,
     selectGrid,
   };

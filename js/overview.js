@@ -89,7 +89,7 @@ const Overview = (() => {
       if (by("nopower")) add("bad", `${by("nopower")} machines have no power`, "production");
       if (by("starved")) add("warn", `${by("starved")} machines are starved of input`, "production");
       const shorts = [...prod.items.values()].filter(Production.isShort).sort((a, b) => a.net - b.net);
-      if (shorts.length) add("warn", `Used faster than made: ${shorts.slice(0, 4).map(i => `${i.name} (${fmtRate(i.net)}/min)`).join(", ")}${shorts.length > 4 ? ` +${shorts.length - 4} more` : ""}`, "production");
+      if (shorts.length) add("warn", `Consumed faster than produced: ${shorts.slice(0, 4).map(i => `${i.name} (${fmtRate(i.net)}/min)`).join(", ")}${shorts.length > 4 ? ` +${shorts.length - 4} more` : ""}`, "production");
       if (by("full")) add("info", `${by("full")} machines are stopped with full output (backed up)`, "production");
     }
     const hl = Logistics.headlift;
@@ -100,13 +100,27 @@ const Overview = (() => {
       if (runs.length) add(runs.some(r => r.sev === "bad" && r.live !== "empty") ? "bad" : "warn", `${runs.length} pipe run${runs.length > 1 ? "s go" : " goes"} higher than ${runs.length > 1 ? "their" : "its"} pump, extractor or buffer can push${fluids.length ? ` (${fluids.slice(0, 3).join(", ")})` : ""}${sure.length ? ` — ${sure.length} already stay${sure.length > 1 ? "" : "s"} empty past that point` : ""}`, "pipes");
       if (pumps.length) add(pumps.some(p => p.sev === "bad") ? "bad" : "warn", `${pumps.length} pump${pumps.length > 1 ? "s are" : " is"} working past ${pumps.length > 1 ? "their" : "its"} head lift — flow drops${pumps.some(p => p.sev === "bad") ? " or stops" : ""}`, "pipes");
     }
-    for (const kind of ["belt", "pipe"]) {   // unconnected ends, on the Belts and Pipes tabs
+    // belts that carry less than their producers can make or their consumers take, and pipes that carry less than has to
+    // get through them (a network's worst one; the furthest short first)
+    const short = new Map();
+    for (const b of [...Logistics.belts, ...Logistics.lifts, ...Logistics.pipes]) { const n = Logistics.byId.get(b.n), pipe = n?.kind === "pipe", cap = (pipe ? PIPE_M3 : BELT_IPM)[b.t];
+      for (const [k, who] of [["mk", pipe ? "its machines need" : "producers can produce"], ["tk", "consumers can consume"]]) if (b[k] && !(short.get(b.n)?.gap >= b[k] - cap))
+        short.set(b.n, { pipe, gap: b[k] - cap, text: `${(pipe ? Object.keys(n.prod || {}) : n?.items)?.[0] || "unknown items"} (a ${fmtNum(cap)}/min ${pipe ? "pipe" : "belt"}, ${who} ${fmtRate(b[k])})` }); }
+    for (const [pipe, title] of [[false, "Belts too slow for their producers or consumers"], [true, "Pipes too small for their producers and consumers"]]) {
+      const worst = [...short.values()].filter(s => s.pipe === pipe).sort((a, b) => b.gap - a.gap);
+      if (worst.length) add("warn", `${title}: ${worst.slice(0, 3).map(s => s.text).join(", ")}${worst.length > 3 ? ` +${worst.length - 3} more` : ""}`, pipe ? "pipes" : "belts");
+    }
+    for (const kind of ["belt", "pipe"]) {   // other bottlenecks and unconnected ends, on the Belts and Pipes tabs
+      const slow = Logistics.networks.filter(n => n.kind === kind && n.cap && !short.has(n.id)).length;
+      if (slow) add("info", `${slow} ${kind} network${slow > 1 ? "s have" : " has"} a slow ${kind} in a faster line`, kind + "s");
       const nets = Logistics.networks.filter(n => n.kind === kind && n.open), ends = nets.reduce((a, n) => a + n.open, 0);
       if (ends) add("info", `${ends} ${kind} end${ends === 1 ? " isn't" : "s aren't"} connected to anything (${nets.length} network${nets.length > 1 ? "s" : ""})`, kind + "s");
     }
     // each stuck vehicle by name with its problem
     for (const v of veh.filter(v => v.status === "error"))
       add("bad", `${Vehicles.vehicleName(v)}${v.consist ? ` (${v.consist})` : ""}: ${Vehicles.vehicleProblem(v) || "autopilot error"}`, "vehicles", v.id);
+    const swaps = veh.filter(Vehicles.fuelSwap).length;   // possible, not known: FRM doesn't report the stations' Replace Differing Fuel setting
+    if (swaps) add("warn", `${swaps} vehicle${swaps === 1 ? " stops" : "s stop"} at stations stocked with different fuels — possible fuel swap, which would waste fuel at every stop`, "vehicles");
     const se = Progression.seState(d.getSpaceElevator?.[0]);
     if (se?.ready) add("ok", `Space Elevator phase ${se.n} is ready to send`, "progression");
     const hub = d.getHUBTerminal?.[0];
@@ -167,7 +181,7 @@ const Overview = (() => {
         <div class="stack-key">${segs.map(k => `<span><i style="background:${S[k].color}"></i>${cnt[k]} ${S[k].label.toLowerCase()}</span>`).join("")}</div>
         <h3>Top products <span class="muted">per minute</span></h3>
         <div class="two-col">${top.map(i => `<div class="kvrow"><span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)}</span><b>${fmtRate(i.prod)}${i.fluid ? ` <small class="muted">m³</small>` : ""}</b></div>`).join("")}</div>
-        ${shorts.length ? `<h3>Used faster than made</h3><div class="two-col">${shorts.slice(0, 6).map(i => `<div class="kvrow"><span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)}</span><b class="bad-text">−${fmtRate(-i.net)}</b></div>`).join("")}</div>` : ""}`;
+        ${shorts.length ? `<h3>Consumed faster than produced</h3><div class="two-col">${shorts.slice(0, 6).map(i => `<div class="kvrow"><span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)}</span><b class="bad-text">−${fmtRate(-i.net)}</b></div>`).join("")}</div>` : ""}`;
     }
 
     // ---- Vehicles: a row per type with its picture and status counts; stuck vehicles by name
@@ -175,10 +189,10 @@ const Overview = (() => {
     const types = Object.keys(Vehicles.TYPES).filter(t => veh.some(v => v.type === t));
     const errs = veh.filter(v => v.status === "error");
     $("ovVeh").innerHTML = `<div class="big">${veh.length} <small>vehicles</small></div>
-      <div class="t-sub"><span style="color:var(--ok)">${vc("moving")} moving</span> · <span style="color:var(--info)">${vc("docking")} docking</span> · ${vc("stopped")} stopped${vc("error") ? ` · <span style="color:var(--bad)">${vc("error")} stuck</span>` : ""}</div>
+      <div class="t-sub"><span style="color:var(--ok)">${vc("moving")} moving</span> · <span style="color:var(--info)">${vc("docking")} docking</span>${vc("full") ? ` · <span style="color:var(--info)">${vc("full")} output full</span>` : ""} · ${vc("stopped")} stopped${vc("error") ? ` · <span style="color:var(--bad)">${vc("error")} stuck</span>` : ""}</div>
       <div class="vtypes">${types.map(t => { const vs = veh.filter(v => v.type === t), c = st => vs.filter(v => v.status === st).length;
         return `<div class="vt"><span class="with-icon">${Vehicles.typeImg(t)}<b>${vs.length}</b> ${esc(t)}${vs.length === 1 ? "" : "s"}</span>
-          <span class="vt-st">${["moving", "docking", "stopped", "driven", "error"].filter(st => c(st)).map(st => `<span class="pill s-${st}">${c(st)} ${Vehicles.STATUS_LABEL[st].toLowerCase()}</span>`).join("")}</span></div>`; }).join("")}</div>
+          <span class="vt-st">${["moving", "docking", "full", "stopped", "driven", "error"].filter(st => c(st)).map(st => `<span class="pill s-${st}">${c(st)} ${Vehicles.STATUS_LABEL[st].toLowerCase()}</span>`).join("")}</span></div>`; }).join("")}</div>
       ${errs.length ? `<h3>Stuck</h3>${errs.map(v => `<div class="kvrow"><span>${esc(Vehicles.vehicleName(v))}</span><b class="bad-text">${esc(Vehicles.vehicleProblem(v) || "error")}</b></div>`).join("")}` : ""}`;
 
     // ---- Progression: tier, Space Elevator parts, HUB milestone parts, coupons
