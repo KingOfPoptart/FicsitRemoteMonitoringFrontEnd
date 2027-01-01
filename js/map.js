@@ -261,7 +261,7 @@ function strokeNetworkOutline(mv, path, width, alpha = 1) {
   ctx.restore();
 }
 function drawLogistics(mv, keep, hi, hover) {
-  hi = [].concat(hi ?? []); hover = [].concat(hover ?? []);   // network ids: the selected one; those under the mouse, or that what's selected is on
+  hi = [].concat(hi ?? []); hover = [...new Set([].concat(hover ?? []))];   // network ids: the selected one; those under the mouse, or that what's selected is on (once each: drawn twice, a faint outline isn't faint)
   const nf = mv.netFocus, faded = id => nf ? nf.netFaded(id) : hi.length > 0 && !hi.includes(id);
   const ctx = mv.ctx, v = mv.view, w = Math.max(1.3, Math.min(3, 1.4 * Math.sqrt(v.s / 0.3)));   // stays visible zoomed out
   ctx.lineCap = "round"; ctx.lineJoin = "round";

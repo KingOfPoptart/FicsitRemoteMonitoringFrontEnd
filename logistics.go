@@ -1407,7 +1407,7 @@ func logisticsWorker() {
 	for {
 		select {
 		case <-logi.wake:
-		case <-time.After(logiEveryS * time.Second):
+		case <-time.After(10 * time.Second): // is it due by now? (also after a try that failed: the game was still loading)
 		}
 		logi.Lock()
 		// FRM down: the last result still stands, nothing new to work out
