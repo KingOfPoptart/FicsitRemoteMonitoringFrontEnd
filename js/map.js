@@ -285,7 +285,7 @@ function drawLogistics(mv, keep, hi, hover) {
   }
   const outline = (id, alpha = 1) => {   // a whole network: a halo around each tier-coloured piece, not a line over it
     const parts = [["pipe", Logistics.pipes, PIPE_COLOR], ["belt", Logistics.belts, BELT_COLOR]]
-      .map(([kind, list, colors]) => [kind, colors, list.filter(b => b.n === id)]).filter(([, , segs]) => segs.length);
+      .map(([kind, list, colors]) => [kind, colors, list.filter(b => b.n === id && keep(b) && mv.isOn(kind + b.t))]).filter(([, , segs]) => segs.length);
     for (const [kind, , segs] of parts) strokeNetworkOutline(mv, () => path(segs), kind === "pipe" ? w * 2.2 : w, alpha);
     for (const [kind, colors, segs] of parts) for (const t of Object.keys(colors)) {
       const tier = segs.filter(b => b.t === +t);
@@ -593,6 +593,7 @@ function pstorageTip(x) {
 function drawPowerLines(mv, keep, selected, hover) {
   if (!mv.isOn("wires") || !PowerNet.wires.length) return;
   const ctx = mv.ctx, lw = Math.max(0.7, Math.min(1.8, mv.view.s * 2));
+  ctx.lineWidth = lw;
   // red when the grid is off: fuse tripped, or nothing to power it (no capacity, no production, no charge in its batteries)
   const off = new Set((PowerNet.grids || []).filter(g => g.FuseTriggered ||
     !(g.PowerCapacity > 0 || g.PowerProduction > 0 || (g.BatteryCapacity > 0 && g.BatteryPercent > 0))).map(g => g.CircuitGroupID));
