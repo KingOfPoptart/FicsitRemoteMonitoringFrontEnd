@@ -951,7 +951,7 @@ const Vehicles = (() => {
     // each station type is its own layer, and the ones with a problem are red (a layer too, see stationKey);
     // label priority when names collide: train, then truck, then drone
     for (const [kind, list, label] of [["train", trainStations, "#e2d4fb"], ["truck", truckStations, "#ffffff"], ["drone", dronePorts, "#fde2f0"]])
-      if (lit(mv, STATION_LAYER[kind])) for (const s of list) if (!skip(s) && on(stationKey(mv, kind, s))) drawStation(mv, s, stationColor(kind, s, mv), label, focus.fade?.(s));
+      if (lit(mv, STATION_LAYER[kind])) for (const s of list) if (!skip(s) && on(stationKey(mv, kind, s))) drawStation(mv, s, stationColor(kind, s, mv), label, focus.fade?.(s, kind));
   }
 
   const railAt = loc => loc && railNet ? railNet.at(loc) : null;

@@ -158,18 +158,19 @@ func (p unionFind) find(i int) int {
 func (p unionFind) union(a, b int) { p[p.find(a)] = p.find(b) }
 
 type logiNet struct {
-	ID      string      `json:"id"`
-	Kind    string      `json:"kind"`
-	Segs    int         `json:"segs"`
-	Lifts   int         `json:"lifts"`
-	Len     float64     `json:"len"`
-	Tiers   map[int]int `json:"tiers"`
-	Open    int         `json:"open"`
-	P       bool        `json:"p"`
-	W       bool        `json:"w"`
-	Touches ordered     `json:"touches"`
-	St      []string    `json:"st"`
-	Items   []string    `json:"items,omitempty"` // belts: what is put on it, most sources first
+	ID        string      `json:"id"`
+	Kind      string      `json:"kind"`
+	Segs      int         `json:"segs"`
+	Lifts     int         `json:"lifts"`
+	Len       float64     `json:"len"`
+	Tiers     map[int]int `json:"tiers"`
+	Open      int         `json:"open"`
+	P         bool        `json:"p"`
+	W         bool        `json:"w"`
+	Touches   ordered     `json:"touches"`
+	St        []string    `json:"st"`
+	Buildings []string    `json:"buildings,omitempty"` // everything at its ends: machines, storage, stations, generators…
+	Items     []string    `json:"items,omitempty"`     // belts: what is put on it, most sources first
 	// what it carries -> kind of machine at its ends -> what those make of it (its producers) or take of it (its
 	// consumers): now and at most, per minute, then how many of them. From, To: the kinds of storage, station and sink
 	// (they have no rate) that put things on it, and that it takes them to
@@ -435,8 +436,9 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	for _, r := range order {
 		n := nets[r]
 		names, ends := map[string]int{}, [2]map[string]int{{}, {}}
-		n.St = []string{}
+		n.St, n.Buildings = []string{}, []string{}
 		for t, side := range touch[r] {
+			n.Buildings = append(n.Buildings, t.id)
 			names[t.name]++
 			for k := range ends {
 				if t.cat == 'o' && (kind != "belt" || side&(1+k) != 0) { // a pipe flows either way
@@ -471,6 +473,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			}
 		}
 		sort.Strings(n.St)
+		sort.Strings(n.Buildings)
 		nameOrder := mostFirst(names)
 		if kind == "belt" {
 			n.Items = mostFirst(carried[r])

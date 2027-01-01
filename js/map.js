@@ -1771,7 +1771,7 @@ class MapView {
       if (this.opts.powerNet) { ctx.save(); drawPowerLines(this, this.opts.powerNet, this.opts.powerHighlight?.(), [...this.hoverPower || [], ...this.pickGrid != null ? [this.pickGrid] : []]); ctx.restore(); }
       if (this.opts.logistics) { ctx.save(); drawLogistics(this, this.opts.logistics, this.opts.highlight?.(), [this.hoverNet, ...this.hoverLogi || [], ...this.opts.lit?.() ?? []]); ctx.restore(); }   // under everything else
       if (this.opts.hypertubes) { ctx.save(); drawHypertubes(this, this.opts.hypertubes, null, this.hoverTube); ctx.restore(); }
-      if (!this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) { ctx.save(); Vehicles.drawNetwork(this, k => this.isOn(k), { railHover: this.hoverRail }); ctx.restore(); }
+      if (!this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) { ctx.save(); Vehicles.drawNetwork(this, k => this.isOn(k), { railHover: this.hoverRail, fade: (s, kind) => this.opts.fade?.({ id: s.ID, layer: STATION_LAYER[kind], station: s, circuits: s.PowerInfo?.CircuitID != null ? [s.PowerInfo.CircuitID] : null }) }); ctx.restore(); }
       if (this.opts.draw) { ctx.save(); this.opts.draw(ctx, performance.now(), this); ctx.restore(); }
     };
     under();

@@ -67,7 +67,8 @@ func TestBeltItems(t *testing.T) {
 	rates := map[string]map[string][4]float64{"smelter1": {"Iron Ingot": {20, 30, 0, 0}, "Iron Ore": {0, 0, 20, 30}}, "smelter2": {"Iron Ingot": {5, 30, 0, 0}},
 		"constructor": {"Iron Rod": {10, 15, 0, 0}, "Iron Ingot": {10, 15, 0, 0}, "Copper Ingot": {0, 0, 4, 8}, "Wire": {0, 0, 9, 9}}}
 	_, _, nets := networks("belt", segs, []Obj{{ID: "merger"}}, buildings, nil, gives, rates)
-	if len(nets) != 2 || !slices.Equal(nets[0].Items, []string{"Iron Ingot", "Copper Ingot"}) || !slices.Equal(nets[1].Items, []string{"Iron Rod"}) {
+	if len(nets) != 2 || !slices.Equal(nets[0].Items, []string{"Iron Ingot", "Copper Ingot"}) || !slices.Equal(nets[1].Items, []string{"Iron Rod"}) ||
+		!slices.Equal(nets[0].Buildings, []string{"constructor", "smelter1", "smelter2"}) || !slices.Equal(nets[1].Buildings, []string{"constructor"}) {
 		t.Fatalf("belt items: %+v", nets)
 	}
 	type flows = map[string]map[string]*[3]float64 // item -> kind of machine -> now, at most, how many

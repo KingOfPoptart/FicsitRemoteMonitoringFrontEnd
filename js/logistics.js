@@ -121,9 +121,11 @@ function makeNetTab(kind) {
   const linkText = s => { const c = netsOf(s.id).length; return c ? `${c} ${noun}${c > 1 ? "s" : ""}` : ""; };
   // the one selection of this tab: { kind: "net" | "st" | "pump", id } or null. The tables, the map's rings, the networks
   // it draws on top and what it fades all follow it.
-  let sel = null, onNet = new Set();   // onNet: the storage the selected network reaches
+  let sel = null, onNet = new Set(), onBuildings = new Set();   // the storage, and every building, the selected network reaches
   const isSel = (k, x) => sel?.kind === k && sel.id === x;
   const pumpOf = pid => Logistics.headlift?.pumps.find(p => p.id === pid);
+  const buildingLayers = new Set(["machines", "gens", "hub", "elevator", "sinks"]);   // map markers for things a network can end at
+  const stationOnNet = s => s && (onBuildings.has(String(s.ID)) || (s.CargoInventory || []).some(p => onBuildings.has(String(p.ID))));
   const netsAt = x => { const p = pumpOf(x); return p ? [p.n] : netsOf(x).map(n => n.id); };   // the networks a storage or a pump is on
   const selNets = () => new Set(!sel ? [] : sel.kind === "net" ? [sel.id] : netsAt(sel.id));
 
@@ -134,6 +136,7 @@ function makeNetTab(kind) {
   let hoverNet = null, hoverAt = null;
   function emphasize() {   // on the map: the selected storage or pump is ringed. A network is drawn on top, what's on it is ringed as what goes with it and the rest of the storage fades
     onNet = new Set(sel?.kind === "net" ? net(sel.id)?.st || [] : []);
+    onBuildings = new Set(sel?.kind === "net" ? net(sel.id)?.buildings || [] : []);
     map.setEmphasis(!sel ? null : sel.kind === "net" ? onto(sel.id) : new Map([[sel.id, "#fa9549"]]), hoverNet && !isSel("net", hoverNet) && onto(hoverNet));
   }
   function setPreview(n, at = hoverAt) { n = net(n)?.kind === kind ? n : null; if (n !== hoverNet || at !== hoverAt) { hoverNet = n; hoverAt = at; emphasize(); } }
@@ -343,8 +346,8 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       highlight: () => sel?.kind === "net" ? [sel.id] : [],
       // the networks a selected storage or pump is on, and a hovered one's: lit as if hovered, they aren't what's selected
       lit: () => [...new Set([...sel && sel.kind !== "net" ? selNets() : [], ...hoverAt ? netsAt(hoverAt) : []])],
-      // a network is selected: storage, pumps and head lift warnings that aren't on it fade
-      fade: p => sel?.kind === "net" && (p.storage ? !onNet.has(p.storage) : p.pump ? p.pump.n !== sel.id : !!p.net && p.net !== sel.id),
+      // a network is selected: buildings, stations, storage, pumps and head lift warnings that aren't on it fade
+      fade: p => sel?.kind === "net" && (p.storage ? !onNet.has(p.storage) : p.station ? !stationOnNet(p.station) : buildingLayers.has(p.layer) ? !onBuildings.has(String(p.id)) : p.pump ? p.pump.n !== sel.id : !!p.net && p.net !== sel.id),
       onNetClick: nid => pick("net", nid, true),
       onClick: p => { if (!p) { if (sel) select(null); }   // empty map
         else if (p.storage && stTable.rows?.some(r => r.id === p.storage)) pick("st", p.storage, true);
