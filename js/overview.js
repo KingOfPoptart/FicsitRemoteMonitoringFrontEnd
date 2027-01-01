@@ -251,7 +251,7 @@ const Overview = (() => {
       // network, belts, pipes, storage and hypertubes (resource nodes and collectibles are there, off)
       storeKey: "ov.map2", layerMenu: true, layers: [], drawsNetwork: true,
       world: { on: l => ["Factory", "Transport", "Stations", "Power network", "Belts", "Pipes", "Storage", "Hypertubes"].includes(l.group) },
-      draw: (c, now, mv) => Vehicles.drawNetwork(mv, k => mv.isOn(k)),   // roads, tracks, drone routes, stations (shared with Vehicles)
+      draw: (c, now, mv) => Vehicles.drawNetwork(mv, k => mv.isOn(k), { railHover: mv.hoverRail }),   // roads, tracks, drone routes, stations (shared with Vehicles)
       extraTip: (mx, my) => { const st = Vehicles.stationAt(mx, my, map); return st ? Vehicles.stationPopHtml(st, veh) : null; },
     });
   }

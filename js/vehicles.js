@@ -920,6 +920,19 @@ const Vehicles = (() => {
     if (on("rails")) {   // two-tone so track reads differently from roads; casings first to avoid seams
       for (const r of rails) stroke(r.pts, "rgba(13,16,19,.8)", w + 3 * k);
       rails.forEach((r, i) => stroke(r.pts, focus.rail != null && railNet.of(i) !== focus.rail ? "rgba(195,156,247,.2)" : "rgba(195,156,247,.85)", Math.max(1, w - 0.5)));
+      // Selected or hovered track network: an orange halo outside the casing, with the rails' lavender and dark casing repainted inside
+      const outlineRail = (id, alpha) => {
+        if (id == null || !railNet) return;
+        const segs = rails.filter((r, i) => railNet.of(i) === id);
+        if (!segs.length) return;
+        strokeNetworkOutline(mv, () => { for (const r of segs) r.pts.forEach((q, i) => {
+          const s = mv.toScreen(worldToImg(q.x, q.y)); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y);
+        }); }, w + 3 * k, alpha);
+        for (const r of segs) stroke(r.pts, "rgba(13,16,19,.8)", w + 3 * k);
+        for (const r of segs) stroke(r.pts, "rgba(195,156,247,.85)", Math.max(1, w - 0.5));
+      };
+      outlineRail(focus.rail, 1);
+      if (focus.railHover != null && focus.railHover !== focus.rail) outlineRail(focus.railHover, 0.5);
     }
     const isLink = focus.link || (() => false), skip = focus.own || (() => false);
     if (on("droneRoutes") || focus.link) {
@@ -941,6 +954,8 @@ const Vehicles = (() => {
       if (lit(mv, STATION_LAYER[kind])) for (const s of list) if (!skip(s) && on(stationKey(mv, kind, s))) drawStation(mv, s, stationColor(kind, s, mv), label, focus.fade?.(s));
   }
 
+  const railAt = loc => loc && railNet ? railNet.at(loc) : null;
+
   // called by the shared map each frame, after it has drawn the map image
   function draw(now) {
     // focused vehicle (hovered, or else the selected one): its stops stand out, and a drone's link between its two ports
@@ -953,8 +968,10 @@ const Vehicles = (() => {
     const ownStop = isStop(focusV, focusStops);   // left out of the network: drawn highlighted below, or hidden by the Stations table's filters
     // the stations that share a vehicle with the hovered or the selected station (-> whether that's the selected one)
     const linked = new Map([hoverSt, selSt].flatMap(st => (sVehicles.get(st) || []).flatMap(v => vStops.get(v.id).map(x => [x.s, st === selSt]))));
+    const railOf = v => v?.rail ? (v.net ??= railAt(v.loc)) : null, stRail = id => { const r = id && rowOf({ ID: id }); return r?.kind === "train" ? railAt(r.s.location) : null; };
+    const selRail = railOf(selV) ?? stRail(selSt), hoverV = vehicles.find(v => v.id === hoverId), hoverRail = railOf(hoverV) ?? stRail(hoverSt);
     drawNetwork(vmap, k => layers[k], { own: s => ownStop?.(s) || linked.has(s) || s.ID === hoverSt || s.ID === selSt || (shownSt && !shownSt.has(s.ID)), link: isLink(focusV, focusStops),
-      fade: onRoute && (s => !onRoute(s)), fadeLink: ownLink && (l => !ownLink(l)), rail: selV?.rail ? selV.net ??= railNet?.at(selV.loc) : null });
+      fade: onRoute && (s => !onRoute(s)), fadeLink: ownLink && (l => !ownLink(l)), rail: selRail, railHover: hoverRail });
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
       const { kind } = stopsFor(focusV), at = vStops.get(focusV.id) || [];
@@ -1048,5 +1065,5 @@ const Vehicles = (() => {
     get dronePorts() { return dronePorts; },
     stationStatus, stationListeners,
     TYPES, STATUS_LABEL, statusLabel, typeImg, fromWheeled, fromTrain, fromDrone, setDronePorts, vehicleName, vehiclePop, vehicleProblem, fuelSwap,
-    networkLayers, drawNetwork, stationAt, stationPopHtml, hasNetworkData: () => !!(paths.length || rails.length || truckStations.length) };
+    networkLayers, drawNetwork, railAt, stationAt, stationPopHtml, hasNetworkData: () => !!(paths.length || rails.length || truckStations.length) };
 })();

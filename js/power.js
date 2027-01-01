@@ -211,11 +211,23 @@ const Power = (() => {
   let sel = null, preview = null, offSides = null;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const swRow = id => switchRows().find(r => r.id === id);
+  const selCircuits = s => {   // the circuit(s) a selected generator, switch or Grid layout chip belongs to
+    if (s?.kind === "gen") {
+      const x = gens.find(x => String(x.id) === String(s.id));
+      return [x?.raw?.PowerInfo?.CircuitID ?? x?.pi?.CircuitID];
+    }
+    if (s?.kind === "sw") {
+      const r = switchRows().find(r => String(r.id) === String(s.id));
+      return [r?.s?.Primary, r?.s?.Secondary];
+    }
+    return s?.kind === "lay" ? [s.circuit] : null;
+  };
   const RING = { gen: s => new Map([[s.id, "#fa9549"]]), sw: s => sides(swRow(s.id)), lay: ringLayout, bar: ringBreakdown };
   // what's ringed on the map: the selection and, faintly, the preview
   function emphasize() {
     const side = sel?.kind === "sw" && swRow(sel.id);
-    offSides = side && new Set([...side.feed.circuits, ...side.ctrl.circuits]);   // a selected switch: what's on neither side fades
+    // a selected switch fades what's on neither side, except with All grids showing: then nothing fades
+    offSides = side && !grid().all && new Set([...side.feed.circuits, ...side.ctrl.circuits]);
     map.setEmphasis(sel && RING[sel.kind](sel), preview && !same(preview, sel) && RING[preview.kind](preview));
   }
   function setPreview(s) { if (!same(s, preview)) { preview = s; emphasize(); } }
@@ -226,7 +238,7 @@ const Power = (() => {
     if (!s || name) unitTable.relate(name && unitTable.rows?.some(test) && { test, html: `${icon(name, "icon sm")}<b>${esc(name)}</b>` });
     render();
   }
-  let led = false;   // the grid shown is that of a generator or switch clicked on the map (again: back to all grids, as for a pole)
+  let led = false;   // the grid shown came from a generator or switch clicked on the map; clearing that row returns to All grids
   function pick(s, fromMap = false, gid = null) {
     tap("power " + JSON.stringify(s), { on: () => same(sel, s), clear: () => { select(null); if (led) selectGrid("all"); },
       pick: () => { if (gid != null && String(ui.grid) !== String(gid)) { selectGrid(String(gid)); led = true; } select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
@@ -672,10 +684,11 @@ const Power = (() => {
     const gridTip = document.createElement("div");
     gridTip.className = "cargo-pop grid-pop"; gridTip.id = "wGridTip"; gridTip.setAttribute("role", "tooltip"); document.body.appendChild(gridTip);
     let hideGridTipTimer = null, tipButton = null, tipHtml = "";
-    hideGridTip = () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = null; gridTip.style.display = "none"; tipButton = null; };
+    hideGridTip = () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = null; gridTip.style.display = "none"; tipButton = null; map?.highlightGrid(null); };
     const deferHideGridTip = () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = setTimeout(hideGridTip, 150); };
     const showGridTip = b => {
       clearTimeout(hideGridTipTimer); hideGridTipTimer = null;
+      map?.highlightGrid(b.dataset.v === "all" ? null : b.dataset.v);
       const g = b.dataset.v === "all" ? allGrids() : groups.find(x => String(x.CircuitGroupID) === b.dataset.v);
       if (!g) return hideGridTip();
       tipButton = b;
@@ -751,9 +764,18 @@ const Power = (() => {
       const ids = new Set((p?.circuits || []).map(c => PowerNet.gridOf(c)?.CircuitGroupID).filter(g => g != null));
       return ids.size === 1 ? [...ids][0] : null;
     };
+    // Solid orange outline: only the grid of a selected generator or switch (both sides for a switch).
+    // A grid picked in the grid picker fades the other networks instead; the power network has no row of its own.
+    const selectedGrids = () => {
+      const ids = new Set();
+      if (sel?.kind === "gen" || sel?.kind === "sw") for (const c of selCircuits(sel) || []) {
+        const id = PowerNet.groupOf.get(c); if (id != null) ids.add(id);
+      }
+      return [...ids];
+    };
     map = new MapView($("wMap"), {
       // the selected grid only: its generators and consumers, and its part of the power network
-      storeKey: "pw.map2", layerMenu: true, world: { on: l => l.group === "Power network" }, powerNet: (circuits, sw) => !hidden.has(sw?.ID), layers: [
+      storeKey: "pw.map2", layerMenu: true, world: { on: l => l.group === "Power network" }, powerNet: (circuits, sw) => !hidden.has(sw?.ID), powerHighlight: selectedGrids, layers: [
         // points and lines not on the selected grid fade (All grids: nothing fades), see fade below
         { key: "gens", group: "Power", label: "Generators", color: "var(--ok)", size: 5, shape: "diamond", legend: "gens" },
         { key: "use", group: "Power", label: "Consumers", color: "#8c94a1", size: 2.5, legend: "consumers", on: true },
@@ -768,10 +790,14 @@ const Power = (() => {
         highlightGridPicker(p);
       },
       onClick: p => {
-        if (!p) { if (sel) select(null); return; }   // empty map
+        if (!p) {   // empty map: clear the row/chip grid selection and return to All grids
+          if (String(ui.grid) !== "all") selectGrid("all");
+          else if (sel) select(null);
+          return;
+        }
         if (["poles", "towers", "outlets"].includes(p.layer)) {
           const gid = gridIdOf(p);
-          if (gid != null) pickGrid(String(gid));
+          if (gid != null) pickGrid(String(gid), true);
           return gid != null;
         }
         if (p.layer === "gens") pick({ kind: "gen", id: p.id }, true, gridIdOf(p));
@@ -783,7 +809,7 @@ const Power = (() => {
     // hover a row: a generator is ringed on the map; a switch shows its two sides
     $("wUnits").addEventListener("mousemove", e => {
       const { gid, sw } = e.target.closest("tr[data-gid], tr[data-sw]")?.dataset || {};
-      map.highlight(gid || null); setPreview(sw ? { kind: "sw", id: sw } : null);
+      map.highlight(gid || sw || null); setPreview(sw ? { kind: "sw", id: sw } : null);
     });
     onLeave($("wUnits"), () => { map.highlight(null); setPreview(null); });
     onPick($("wUnits"), "tr[data-gid], tr[data-sw]", ({ dataset: d }) => pick(d.sw ? { kind: "sw", id: d.sw } : { kind: "gen", id: d.gid }));
@@ -799,23 +825,36 @@ const Power = (() => {
     $("wUnitClear").addEventListener("click", () => unitTable.clearFilters());
     onPick($("statsPower"), "[data-fuse-cycle]", cycleTrippedGrid);
     // Grid layout chips and Generation / Consumption bars: hover rings what they stand for on the map
-    const bind = (el, hit, what) => {
-      el.addEventListener("mousemove", e => { const h = e.target.closest(hit); setPreview(h && what(h.dataset)); });
-      onLeave(el, () => setPreview(null));
+    const bind = (el, hit, what, mapId) => {
+      el.addEventListener("mousemove", e => {
+        const h = e.target.closest(hit); setPreview(h && what(h.dataset));
+        if (mapId) map.highlight(h && mapId(h.dataset));
+      });
+      onLeave(el, () => { setPreview(null); if (mapId) map.highlight(null); });
       onPick(el, hit, h => pick(what(h.dataset)));
     };
-    bind($("wLayout"), "[data-lay]", d => d.id ? { kind: "sw", id: d.id } : { kind: "lay", type: d.k, circuit: +d.c });
+    bind($("wLayout"), "[data-lay]", d => d.id ? { kind: "sw", id: d.id } : { kind: "lay", type: d.k, circuit: +d.c }, d => d.id || null);
     bind($("wGen"), ".hb[data-key]", d => ({ kind: "bar", gen: true, name: d.key }));
     bind($("wUse"), ".hb[data-key]", d => ({ kind: "bar", gen: false, name: d.key }));
   }
 
   function selectGrid(grid) {
     if (String(ui.grid) === String(grid)) return;
-    ui.grid = grid; led = false; saveUi(); render(); renderCharts(); map?.draw(); showGridChip();
+    ui.grid = grid; led = false; saveUi();
+    // One selection at a time, like the other tabs: changing the active grid replaces a row/chip selection.
+    if (sel) select(null);
+    else render();
+    renderCharts(); map?.draw(); showGridChip();
   }
-  // a grid was clicked, in the list or as a pole on the map: selected like anything else (again: back to all grids), a double click centres the map on it
-  function pickGrid(v) {
-    tap("grid " + v, { on: () => String(ui.grid) === v, pick: () => selectGrid(v), clear: () => selectGrid("all"), frame: () => map.fit() });
+  // A grid was clicked in the picker, or through a pole, outlet or tower on the map. Re-clicking the picker
+  // button clears it; a map marker has no selection outline of its own, so clicking one on the active grid keeps it.
+  function pickGrid(v, fromMarker = false) {
+    tap("grid " + v, {
+      on: () => String(ui.grid) === v,
+      pick: () => selectGrid(v),
+      clear: () => { if (!fromMarker) selectGrid("all"); },
+      frame: () => map.fit(),
+    });
   }
   // header "fuse tripped" chip: cycle through tripped grids (same as picking one in the grid list: the second click of a double click frames what the first one picked)
   function cycleTrippedGrid() {

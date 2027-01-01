@@ -147,8 +147,8 @@ function makeNetTab(kind) {
     else if (!k) { table.relate(); stTable.relate(); }
     emphasize(); render();
   }
-  function pick(k, x, fromMap = false) {
-    tap(k + x, { on: () => isSel(k, x), clear: () => select(null),
+  function pick(k, x, fromMap = false, proxy = false) {
+    tap(k + x, { on: () => isSel(k, x), clear: () => { if (!proxy) select(null); },
       pick: () => { select(k, x); if (!fromMap) return;
         if (k === "pump") $(id("Side")).querySelector(".hb.on")?.scrollIntoView({ block: "nearest" }); else (k === "net" ? table : stTable).reveal(r => r.id === x); },
       frame: () => { const n = k === "net" && net(x); if (n) map.fitBox([worldToImg(n.box[0], n.box[1]), worldToImg(n.box[2], n.box[3])], 60, true); else map.locate(x); } });
@@ -348,7 +348,9 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       onNetClick: nid => pick("net", nid, true),
       onClick: p => { if (!p) { if (sel) select(null); }   // empty map
         else if (p.storage && stTable.rows?.some(r => r.id === p.storage)) pick("st", p.storage, true);
-        else if (p.pump && !BELT) pick("pump", p.pump.id, true); else if (net(p.net)?.kind === kind) pick("net", p.net, true); else return false;
+        else if (p.pump && !BELT) pick("pump", p.pump.id, true);
+        else if (net(p.net)?.kind === kind) pick("net", p.net, true, p.layer === "headlift");   // a warning marker isn't the network itself
+        else return false;
         return true; },
       onNetHover: nid => { table.highlight(nid && (r => r.id === nid)); setPreview(nid); },   // map hover -> its row lights up
       onHover: p => { stTable.highlight(p?.storage && (r => r.id === p.storage)); setPreview(hoverNet, p?.storage || !BELT && p?.pump?.id || null);
