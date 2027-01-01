@@ -708,6 +708,7 @@ const Vehicles = (() => {
     vmap = new MapView($("vehMap"), {
       storeKey: "vt.layers", animate: () => mapMoving(), fitLabel: "Fit vehicles",
       layerMenu: true, drawsNetwork: true, world: { replaces: ["veh"] },   // its own vehicles (per type) instead of the shared arrows
+      followPos: id => { const m = motion.get(id); return m && (() => interp(m, performance.now())); },   // a vehicle followed from another map: where it's drawn here
       // a layer per vehicle type (picture + count), then the transport network; every other kind of thing is in the Layers menu, off
       layers: [...Object.keys(TYPES).map(t => ({ key: "v:" + t, group: "Vehicles", label: t, swatchHtml: typeImg(t),
                 legend: "vehicles", count: () => vehicles.filter(v => v.type === t).length })), ...networkLayers()],

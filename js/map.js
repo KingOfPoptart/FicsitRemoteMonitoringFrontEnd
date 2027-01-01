@@ -847,6 +847,9 @@ function drawCaves(mv) {
 
 class MapView {
   static all = []; static pending = null; static last = null;
+  // following: what the maps are following ({ id, layer }), the same on every tab like picked. Each map shows it on its own
+  // map (this.following: its live follow), and switching tabs carries it over: the map being shown picks it up (resumeFollow)
+  static follow = null;
   // the legend is on or off for every map at once (Legend button, saved)
   // the Directions button: over every player who's on, how to get to whatever the cursor is on (every map at once, saved)
   static waysOn = (() => { try { return localStorage.getItem("ft.ways") !== "0"; } catch { return true; } })();
@@ -977,7 +980,7 @@ class MapView {
     this.lgEl.addEventListener("mouseleave", e => this.legendHover(e));
     el.querySelector("canvas").addEventListener("mouseleave", () => this.markLegend(null));
     this.plBtn.addEventListener("contextmenu", e => { e.preventDefault(); this.nextPlayer(-1); });   // right-click: previous player
-    addEventListener("keydown", e => { if (e.key === "Escape" && this.following) this.stopFollow(); });
+    addEventListener("keydown", e => { if (e.key === "Escape" && (this.following || MapView.follow)) this.stopFollow(); });
     this.playerButton();
     this.canvas = el.querySelector("canvas"); this.ctx = this.canvas.getContext("2d");
     this.view = { s: 0.1, ox: 0, oy: 0 };
@@ -1194,7 +1197,8 @@ class MapView {
     this.points[key] = pts.map(p => { const q = { ...p, layer: key, ip: worldToImg(p.x, p.y) }; if (ms) glideFrom(q, old.get(p.id), ms, now); return q; });
     if (pts.length && (this.ownKeys.has(key) || !this.ownKeys.size)) this.readyAt ??= now;   // the tab has its data (see since)
     this.renderButtons();
-    if (!this.fitted && this.canvas.clientWidth && this.framePoints().length) this.fit();
+    // (a view carried over from another tab is framed by applyPending instead: not the tab's own framing)
+    if (!this.fitted && MapView.pending?.tab !== this.tab && this.canvas.clientWidth && this.framePoints().length) this.fit();
     this.draw();
   }
   // the belt / pipe under the cursor (image coords), among the ones this map shows; null if none within ~7 px
@@ -1398,9 +1402,10 @@ class MapView {
     this.goTo({ s, ox: r.width / 2 - (x0 + x1) / 2 * s, oy: r.height / 2 - (y0 + y1) / 2 * s }, animate);
   }
   // move the view to t = { s, ox, oy }; animate: glide there (~0.35 s, zoom eased in log scale so it feels even).
-  // Any drag, scroll or resize cancels a glide in progress, and moving the view any other way stops following. The view object is updated in place (others hold it).
-  goTo(t, animate) {
-    this.stopFollow();   // any other move of the view ends following
+  // Any drag, scroll or resize cancels a glide in progress, and moving the view any other way stops following (except keep:
+  // the view handed over from another tab, which is where the map was following on). The view object is updated in place (others hold it).
+  goTo(t, animate, keep) {
+    if (!keep) this.stopFollow();   // any other move of the view ends following
     const v = this.view, r = this.canvas.getBoundingClientRect();
     if (!animate || !r.width) { this.anim = null; Object.assign(v, t); this.draw(); return; }
     const W = r.width / 2, H = r.height / 2, from = { ...v }, t0 = performance.now(), D = VIEW_GLIDE_MS;
@@ -1430,7 +1435,7 @@ class MapView {
     const p = MapView.pending, r = this.canvas.getBoundingClientRect();
     if (!p || p.tab !== this.tab || !r.width) return false;
     MapView.pending = null;
-    this.goTo({ s: p.s, ox: r.width / 2 - p.cx * p.s, oy: r.height / 2 - p.cy * p.s });
+    this.goTo({ s: p.s, ox: r.width / 2 - p.cx * p.s, oy: r.height / 2 - p.cy * p.s }, false, true);   // (keep: the map follows the same thing here)
     this.fitted = this.handedOver = true; this.handedAt = performance.now();   // and no automatic framing over it
     return true;
   }
@@ -1455,7 +1460,7 @@ class MapView {
   playerButton() {
     const b = this.plBtn; if (!b) return;
     const list = Players.order(), on = list.filter(p => p.Online).length;
-    const cur = list.findIndex(p => p.ID === this.picked?.id), fol = cur >= 0 && this.following?.id === this.picked.id;   // who's picked; and followed?
+    const cur = list.findIndex(p => p.ID === this.picked?.id), fol = cur >= 0 && MapView.follow?.id === this.picked.id;   // who's picked; and followed? (on every tab)
     const icon = '<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 15c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
     // every label it can show is in it, one on top of the other: it stays as wide as the widest, so a change of label
     // doesn't wrap the buttons onto another line and push the map down
@@ -1503,9 +1508,13 @@ class MapView {
     if (follow && r.width) { this.following = this.startFollow(p, r, s); this.playerButton(); }
     else this.goTo({ s, ox: r.width / 2 - p.ip.x * s, oy: r.height / 2 - p.ip.y * s }, true);
   }
-  // following: every paint puts the point at the centre of the view (stepFollow), starting with a short glide there
+  // following: every paint puts the point at the centre of the view (stepFollow), starting with a short glide there.
+  // What's followed is MapView.follow, the same on every tab: only the map on screen follows it, and the next tab's map
+  // takes over from it (resumeFollow)
   startFollow(p, r, s1) {
-    this.anim = null;
+    this.anim = null; this.fitted = true;   // (the view is placed on purpose: no automatic framing over it)
+    MapView.follow = { id: p.id, layer: p.layer };
+    for (const m of MapView.all) if (m !== this && m.following) { m.following = null; m.playerButton(); }
     return { id: p.id, layer: p.layer, glide: this.newGlide(r, s1) };
   }
   // a glide onto the followed thing, from wherever the view is now. Its clock counts frame-to-frame time, at most ~2 frames per frame, so a slow
@@ -1517,13 +1526,36 @@ class MapView {
   // the Vehicles tab's own vehicles aren't map points: follow one by asking where it is drawn (image px), gliding there like a followed player
   followAt(id, pos, zoom) {
     const r = this.canvas.getBoundingClientRect(); if (!r.width) return;
-    this.anim = null;
+    this.anim = null; this.fitted = true;
+    MapView.follow = { id, layer: "veh" };
+    for (const m of MapView.all) if (m !== this && m.following) { m.following = null; m.playerButton(); }
     this.following = { id, pos, glide: this.newGlide(r, zoom && tap.n !== 2 ? NEAR : null) };
+    this.playerButton();
     this.draw();
   }
+  // the map being shown takes over following MapView.follow from the tab that was: whatever it followed is on this map too (a
+  // player, or a vehicle's arrow), so the follow goes on here, where the carried view came to and at its zoom. Not until the
+  // thing is here (the tab may still be loading), and only the map on screen follows: the others keep their selection only
+  resumeFollow() {
+    const f = MapView.follow, r = this.canvas.getBoundingClientRect();
+    if (!f || this.following?.id === f.id || !r.width) return;
+    const p = f.layer && this.points[f.layer]?.find(q => q.id === f.id);
+    const pos = !p && this.opts.followPos?.(f.id);   // what the tab draws itself (the Vehicles tab's own vehicles)
+    if (!p && !pos) return;
+    if (p) {
+      if (!this.layers.find(l => l.key === f.layer)?.on) this.setLayers({ [f.layer]: true });
+      this.following = this.startFollow(p, r, null);
+      this.playerButton();
+    } else this.followAt(f.id, pos, null);
+    this.draw();
+  }
+  // stop following what was followed, on every tab (breaking off on one map ends it everywhere, like unpicking a player):
+  // drag, pinch, Esc, Fit, Whole map, a click on something else
   stopFollow() {
-    if (!this.following) return;
-    this.following = null; this.playerButton();
+    if (!this.following && !MapView.follow) return;
+    MapView.follow = null;
+    for (const m of MapView.all) if (m.following) { m.following = null; m.playerButton(); m.draw(); }
+    this.playerButton();
   }
   // a row was hovered: ring its marker (or outline its belt / pipe network), as if it were hovered here
   highlight(id, net = null) { if (id !== this.hoverId || net !== (this.hoverNet ?? null)) { this.hoverId = id; this.hoverNet = net; this.draw(); } }
@@ -1661,6 +1693,7 @@ class MapView {
     const ctx = this.ctx, r = this.canvas.getBoundingClientRect(), v = this.view;
     if (!r.width) { this.moving = false; return; }
     this.take();   // what a jump to this tab came for may be here by now
+    this.resumeFollow();   // and the follow the last tab's map had carries on here
     const now0 = this.lastPaint = performance.now();
     const sliding = this.stepGlide(now0, r), settling = this.stepFollow(now0, r);   // markers slide to their latest spot; the view stays on what it follows
     this.moving = sliding || settling;
