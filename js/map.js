@@ -912,8 +912,8 @@ class MapView {
       if (p.id == null) this.opts.onNetClick?.(p.net);
       else if ((own || this.readyAt || !this.ownKeys.has(p.layer)) && this.opts.onClick?.(p, w.e)) ;   // once the tab has its data: on its map or not (a filter hides it)
       else return void (this.wanted = this.since(w.e.timeStamp) < 5000 ? w : null);   // not here yet
-      this.tread(p, this.layers.find(x => x.key === p.layer) || w.l, h);
-      if (w.twice) tapAgain();   // it was double-clicked meanwhile
+      this.tread(p, this.layers.find(x => x.key === p.layer) || w.l, h, w.station ? null : tapped.h?.on);   // (a station isn't a marker: no trail on the other maps)
+      for (let n = w.twice || 0; n > 0; n--) tapAgain();   // it was clicked again meanwhile: a double (or triple) click
     } finally { tap.stay = false; }
   }
   // a marker was clicked: its own tab selects it (see jump); here that's the tab, if it has a row for it
@@ -928,6 +928,16 @@ class MapView {
     if (!got && p.layer === "players") this.pickMark(p);   // what has no row anywhere isn't selected by a click
     const q = typeof got === "string" && this.find(got) || p;   // (the tab selected something else with it: a sink, with what feeds it)
     this.tread(q, q === p ? l : this.layers.find(x => x.key === q.layer), h);
+  }
+  // a station (truck, train or drone) under the cursor: it's drawn by the transport network (Vehicles.drawNetwork), not as a
+  // marker, so a click on one isn't a click on anything yet. Its own tab is the Vehicles one, whose map selects it on onSpot;
+  // from any other map a click opens that tab with it selected, as a click on it there would (a jump: the map stays where it is)
+  clickStation(mx, my, e) {
+    const st = Vehicles.stationAt(mx, my, this); if (!st) return false;
+    const s = st.s, layer = STATION_LAYER[st.kind], l = this.layers.find(x => x.key === layer);
+    const p = { id: s.ID, layer, tab: "vehicles", label: s.Name, x: s.location.x, y: s.location.y, z: s.location.z, ip: worldToImg(s.location.x, s.location.y) };
+    MapView.jump({ p, l, e, station: true }, this);
+    return true;
   }
   // The marker a click selected something with stands for it on every other tab's map for as long as that stays selected,
   // whatever layers are on there: MapView.trail, tab -> { p, l: its layer, on() }. Not the ones that move (they'd be left behind)
@@ -1050,7 +1060,7 @@ class MapView {
         const hp = net ? null : this.nearest(mx, my);   // the marker under the click, where it's drawn now
         // the second click of a double click is on what the first one hit, whatever is under it by now (it moved on, or the click changed tabs)
         const w = this.wanted, twice = (a, t) => a && pressAt - t < DBL_MS && Math.hypot(mx - a.x, my - a.y) < 6;
-        if (w && twice(spot(w.e), w.e.timeStamp)) w.twice = true;   // still loading: see take
+        if (w && twice(spot(w.e), w.e.timeStamp)) w.twice = (w.twice || 0) + 1;   // still loading: see take (one for a double click, two for a triple)
         else if (twice(was, t0) && was.key === tapped.key) tapAgain();
         else if (twice(this.aimed, this.aimed?.t)) {   // a double or triple click on an arrow on the edge does what one on the thing itself does (first: the arrow stays there while the map glides)
           const a = this.aimed, frame = a.frame || tapped.h?.on() && tapped.h.frame; a.t = pressAt; tap.n = ++a.n;
@@ -1061,7 +1071,7 @@ class MapView {
         else if (pl && (!hp || hp === pl || pl._d <= hp._d)) this.click(pl, e);   // unless another marker is nearer
         else if (hp) this.click(hp, e);
         else if (net) this.click({ net, tab: (Logistics.byId?.get(net)?.kind || "belt") + "s" }, e);
-        else if (!opts.onSpot?.(mx, my)) { this.wanted = null; this.unpick(); this.stopFollow(); if (opts.onClick) opts.onClick(null); }   // empty map: nothing is picked any more
+        else if (!opts.onSpot?.(mx, my) && !this.clickStation(mx, my, e)) { this.wanted = null; this.unpick(); this.stopFollow(); if (opts.onClick) opts.onClick(null); }   // empty map: nothing is picked any more
         this.clickAt = tapped.at !== t0 && tapped.key ? { x: mx, y: my, key: tapped.key } : null;   // what this click tapped, and where
       }
       if (e.pointerType === "touch") leave(true);   // a finger that's gone isn't hovering (its popup stays until the next touch)

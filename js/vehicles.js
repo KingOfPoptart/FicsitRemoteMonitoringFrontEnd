@@ -566,7 +566,10 @@ const Vehicles = (() => {
       banner.textContent = awaited ? "The selected vehicle is not available yet." :
         "Route / Next stop for wheeled vehicles need the patched FRM build — this server runs stock FRM, which reports every route as the placeholder \"PathName\". Trains show their timetable either way.";
       setConn(true);
-      renderStats(); renderTable(); renderLayerButtons();
+      // the tab has its data: what a jump here came for (a vehicle's or a station's marker on another tab's map) can be selected
+      // now, and the map is drawn so MapView.take() gets its turn (its own vehicles and stations aren't map points)
+      vmap.readyAt ??= performance.now();
+      renderStats(); renderTable(); renderLayerButtons(); vmap.draw();
       if (!fitted && vehicles.length) { vmap.autoFit(); fitted = true; }
     } catch (e) {
       setConn(false, e.message);
@@ -714,7 +717,8 @@ const Vehicles = (() => {
       draw: (c, now) => draw(now),
       fitTo: () => { const vs = onMap(); return (vs.length ? vs : vehicles).map(v => worldToImg(v.loc.x, v.loc.y)); },
       onClick: p => { if (!p) { if (selId || selSt) select(null); }   // empty map
-        else if (p.layer === "veh" && vehicles.some(v => v.id === p.id)) return pick(p.id, true), true; },   // its arrow on another tab's map
+        else if (p.layer === "veh" && vehicles.some(v => v.id === p.id)) return pick(p.id, true), true;   // its arrow on another tab's map
+        else if (Object.values(STATION_LAYER).includes(p.layer) && stTable.rows?.some(r => r.id === p.id)) return pick(p.id, true, true), true; },   // a station clicked on another tab's map
       onSpot: (mx, my) => {   // clicking a vehicle or a station on the map is like clicking its row
         const hit = spotAt(mx, my); if (hit) pick(hit.v?.id || hit.s.ID, true, !hit.v);
         return !!hit;
