@@ -160,7 +160,7 @@ function playerTip(p) {
 
 // Belts and pipes on any map: MapView({ logistics: seg => bool }) adds a layer per belt tier (Mk.1-Mk.6) and pipe
 // tier (Mk.1-Mk.2) and draws the segments the filter keeps (all, production lines, power lines). One shared fetch
-// of /logistics (the server works out the networks). opts.highlight() -> network id(s) draws those networks on top.
+// of /logistics (the server works out the networks). opts.highlight() -> network id(s) outlines those networks on top.
 const BELT_COLOR = { 1: "#4d6a85", 2: "#5d89b3", 3: "#6fa6dc", 4: "#8fc0f1", 5: "#b6d6f7", 6: "#dfecfb" };   // faster = brighter
 const PIPE_COLOR = { 1: "#2dd4bf", 2: "#99f6e4" };   // teal, drawn as hollow tubes; belts are solid blue lines
 const BN_SWATCH = "background:repeating-linear-gradient(90deg,#f2c14e 0 5px,transparent 5px 8px)";   // the bottlenecks' yellow dashes
@@ -249,29 +249,51 @@ const Logistics = {
                                  color: p.sev === "bad" ? "#ef5f5f" : "#f2c14e", label: p.name, tip: () => pumpTip(p) }))]);
   },
 };
+// A network's halo, outside its own unchanged stroke: a dark outer edge, the shared orange (solid when picked,
+// faint when hovered), then a 1 px dark gap so yellow wires and tier colours do not run into the orange.
+// Callers repaint their original casing and interiors at their normal width afterwards.
+function strokeNetworkOutline(mv, path, width, alpha = 1) {
+  const ctx = mv.ctx;
+  ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 8; ctx.beginPath(); path(); ctx.stroke();   // 1 px outer edge
+  ctx.strokeStyle = "#fa9549"; ctx.lineWidth = width + 6; ctx.beginPath(); path(); ctx.stroke();            // 2 px orange outline
+  ctx.strokeStyle = "rgba(13,16,19,.95)"; ctx.lineWidth = width + 2; ctx.beginPath(); path(); ctx.stroke();  // 1 px dark gap
+  ctx.restore();
+}
 function drawLogistics(mv, keep, hi, hover) {
-  hi = [].concat(hi ?? []); hover = [].concat(hover ?? []);   // network ids: the selected one; those under the mouse, or that what's selected is on
+  hi = [].concat(hi ?? []); hover = [...new Set([].concat(hover ?? []))];   // network ids: the selected one; those under the mouse, or that what's selected is on (once each: drawn twice, a faint outline isn't faint)
+  const nf = mv.netFocus, faded = id => nf ? nf.netFaded(id) : hi.length > 0 && !hi.includes(id);
   const ctx = mv.ctx, v = mv.view, w = Math.max(1.3, Math.min(3, 1.4 * Math.sqrt(v.s / 0.3)));   // stays visible zoomed out
   ctx.lineCap = "round"; ctx.lineJoin = "round";
   const path = segs => { for (const b of segs) { const ip = b.ip || (b.ip = b.pts.map(([x, y]) => worldToImg(x, y)));
     ip.forEach((q, i) => { const s = mv.toScreen(q); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); }); } };
-  for (const [kind, list, colors, width] of [["pipe", Logistics.pipes, PIPE_COLOR, w * 2.2], ["belt", Logistics.belts, BELT_COLOR, w]]) {
+  const paint = (kind, t, segs, dim = false) => {   // a tier's own colour, with a pipe's dark core
+    if (!segs.length) return;
+    const width = kind === "pipe" ? w * 2.2 : w, color = (kind === "pipe" ? PIPE_COLOR : BELT_COLOR)[t];
+    ctx.globalAlpha = dim ? 0.35 : 0.95; ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); path(segs); ctx.stroke();
+    if (kind === "pipe") {   // hollow tube: a dark core down the middle
+      ctx.globalAlpha = dim ? 0.35 : 0.85; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = Math.max(0.8, width * 0.38); ctx.beginPath(); path(segs); ctx.stroke();
+    }
+  };
+  for (const [kind, list, colors] of [["pipe", Logistics.pipes, PIPE_COLOR], ["belt", Logistics.belts, BELT_COLOR]]) {
     for (const t of Object.keys(colors)) {
       if (!mv.isOn(kind + t)) continue;
       const segs = list.filter(b => b.t === +t && keep(b));
-      ctx.globalAlpha = hi.length ? 0.35 : 0.95; ctx.strokeStyle = colors[t]; ctx.lineWidth = width; ctx.beginPath(); path(segs); ctx.stroke();
-      if (kind === "pipe") {   // hollow tube: a dark core down the middle
-        ctx.globalAlpha = hi.length ? 0.35 : 0.85; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = Math.max(0.8, width * 0.38); ctx.beginPath(); path(segs); ctx.stroke();
-      }
+      paint(kind, t, segs.filter(b => faded(b.n)), true);
+      paint(kind, t, segs.filter(b => !faded(b.n)));
     }
   }
-  const outline = (id, color) => {   // a whole network: dark casing + coloured line on top
-    const segs = [...Logistics.belts, ...Logistics.pipes].filter(b => b.n === id);
-    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = w + 5; ctx.beginPath(); path(segs); ctx.stroke();
-    ctx.strokeStyle = color; ctx.lineWidth = w + 2; ctx.beginPath(); path(segs); ctx.stroke();
+  const outline = (id, alpha = 1) => {   // a whole network: a halo around each tier-coloured piece, not a line over it
+    const parts = [["pipe", Logistics.pipes, PIPE_COLOR], ["belt", Logistics.belts, BELT_COLOR]]
+      .map(([kind, list, colors]) => [kind, colors, list.filter(b => b.n === id && keep(b) && mv.isOn(kind + b.t))]).filter(([, , segs]) => segs.length);
+    for (const [kind, , segs] of parts) strokeNetworkOutline(mv, () => path(segs), kind === "pipe" ? w * 2.2 : w, alpha);
+    for (const [kind, colors, segs] of parts) for (const t of Object.keys(colors)) {
+      const tier = segs.filter(b => b.t === +t);
+      if (tier.length) paint(kind, t, tier);   // original width and tier colour inside the outline
+    }
   };
-  for (const id of hi) outline(id, "#fa9549");                  // picked
-  for (const id of hover) if (id != null && !hi.includes(id)) outline(id, "#ffffff");   // under the mouse, or lit
+  for (const id of hi) outline(id);                              // picked: solid orange, like every selected ring
+  for (const id of hover) if (id != null && !hi.includes(id)) outline(id, 0.5);   // hovered or lit: faint orange, like a hovered ring
   // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift;
   // each has its own layer, and shows on the tiers that are switched on (set(): also while the legend lights up just that layer)
   const set = k => mv.layers.find(l => l.key === k)?.on;
@@ -279,11 +301,16 @@ function drawLogistics(mv, keep, hi, hover) {
        ...["warn", "bad"].map(sev => ["pipe", b => b.hl === sev, sev === "bad" ? "#ef5f5f" : "#f2c14e", w * 2.2, "headlift"])]) {
     if (!mv.isOn(key)) continue;
     const all = Logistics[kind + "s"].filter(b => is(b) && keep(b) && set(kind + b.t));
-    // like every other piece: faint while another network is picked, and edged in the picked or hovered network's colour
-    for (const [segs, edge] of [[all.filter(b => !hi.includes(b.n) && !hover.includes(b.n)), ""], [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), "#ffffff"], [all.filter(b => hi.includes(b.n)), "#fa9549"]]) {
+    // like every other piece: faint while another network is picked, and edged faintly or solidly orange while its own is hovered or picked
+    for (const [segs, edge, edgeAlpha, dim] of [
+      [all.filter(b => !hi.includes(b.n) && !hover.includes(b.n) && faded(b.n)), "", 1, true],
+      [all.filter(b => !hi.includes(b.n) && !hover.includes(b.n) && !faded(b.n)), "", 1, false],
+      [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), "#fa9549", 0.5, false],
+      [all.filter(b => hi.includes(b.n)), "#fa9549", 1, false],
+    ]) {
       if (!segs.length) continue;
-      ctx.globalAlpha = edge || !hi.length ? 1 : 0.35;
-      if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 7; ctx.beginPath(); path(segs); ctx.stroke(); }
+      ctx.globalAlpha = dim ? 0.35 : 1;
+      if (edge) { ctx.globalAlpha = edgeAlpha; ctx.strokeStyle = edge; ctx.lineWidth = width + 7; ctx.beginPath(); path(segs); ctx.stroke(); ctx.globalAlpha = 1; }
       ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 4; ctx.beginPath(); path(segs); ctx.stroke();
       ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, width + 5.5]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);   // 4 px between the dashes' round ends
     }
@@ -297,14 +324,15 @@ function drawLogistics(mv, keep, hi, hover) {
       if (!keep(l) || !(bn || mv.isOn("lifts"))) continue;
       const q = mv.toScreen(l.ip || (l.ip = worldToImg(l.x, l.y)));
       if (q.x < -10 || q.y < -10 || q.x > mv.canvas.clientWidth + 10 || q.y > mv.canvas.clientHeight + 10) continue;
-      const on = hi.includes(l.n) || hover.includes(l.n);
-      ctx.globalAlpha = hi.length && !on ? 0.4 : 1;
-      const edge = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "";
+      const picked = hi.includes(l.n), on = picked || hover.includes(l.n), dim = faded(l.n) && !hover.includes(l.n) ? 0.4 : 1;
+      const edge = on ? "#fa9549" : "", edgeAlpha = picked ? 1 : 0.5;
+      ctx.globalAlpha = dim;
       if (edge && bn) {   // a bottleneck stays yellow inside its network's edge, like the dashed belts
-        ctx.strokeStyle = edge; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(q.x - r - 2.5, q.y - r - 2.5, r * 2 + 5, r * 2 + 5, r * 0.35 + 2.5); ctx.stroke();
+        ctx.globalAlpha = edgeAlpha; ctx.strokeStyle = edge; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(q.x - r - 2.5, q.y - r - 2.5, r * 2 + 5, r * 2 + 5, r * 0.35 + 2.5); ctx.stroke(); ctx.globalAlpha = dim;
       }
       ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = bn ? "#f2c14e" : edge || "#0d1013"; ctx.lineWidth = on || bn ? 2.5 : 1.5;
-      ctx.beginPath(); ctx.roundRect(q.x - r, q.y - r, r * 2, r * 2, r * 0.35); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(q.x - r, q.y - r, r * 2, r * 2, r * 0.35); ctx.fill();
+      ctx.globalAlpha = edge && !bn ? edgeAlpha : dim; ctx.stroke(); ctx.globalAlpha = dim;
       if (r >= 4.5) {   // ↕ arrow
         const a = r * 0.62, h = r * 0.32;
         ctx.strokeStyle = "#0d1013"; ctx.lineWidth = 1.4; ctx.beginPath();
@@ -462,6 +490,79 @@ const PowerNet = {
     mv.draw();
   },
 };
+// Direct membership of things in the networks they touch: the belt/pipe networks a building is an end of,
+// the power grid(s) its circuit is on, and hypertube networks. A selected thing keeps what it touches bright
+// and dims every other network; rail tracks and drone routes are matched by the Vehicles tab.
+const NetFocus = {
+  _logiRef: null, _logiIndex: new Map(), _powerRefs: [], _powerIndex: new Map(),
+  logiIndex() {
+    if (this._logiRef !== Logistics.networks) {
+      const idx = new Map();
+      for (const n of Logistics.networks || []) for (const id of n.buildings || []) {
+        const key = String(id), set = idx.get(key) || idx.set(key, new Set()).get(key); set.add(n.id);
+      }
+      this._logiRef = Logistics.networks; this._logiIndex = idx;
+    }
+    return this._logiIndex;
+  },
+  powerIndex() {
+    const src = [PowerNet.usage, PowerNet.generators, PowerNet.switches, PowerNet.poles, PowerNet.storage];
+    if (src.some((a, i) => a !== this._powerRefs[i])) {
+      const idx = new Map(), add = (id, cs) => {
+        if (id == null) return;
+        for (const c of [].concat(cs || [])) if (c != null && c >= 0) {
+          const key = String(id), set = idx.get(key) || idx.set(key, new Set()).get(key); set.add(c);
+        }
+      };
+      for (const x of PowerNet.usage || []) add(x.ID, x.PowerInfo?.CircuitID);
+      for (const x of PowerNet.generators || []) add(x.ID, x.PowerInfo?.CircuitID);
+      for (const x of PowerNet.switches || []) add(x.ID, x.circuits);
+      for (const x of PowerNet.poles || []) add(x.ID, x.circuits);
+      for (const x of PowerNet.storage || []) add(x.ID, x.circuits);
+      this._powerRefs = src; this._powerIndex = idx;
+    }
+    return this._powerIndex;
+  },
+  // { buildings: [...] } selects the networks directly touching those buildings; { networks: [...] },
+  // { circuits: [...] } and { tubes: [...] } add explicit memberships. A property present with no values
+  // means every network of that kind is dimmed.
+  resolve(desc) {
+    if (!desc) return null;
+    const hasBuildings = Object.prototype.hasOwnProperty.call(desc, "buildings");
+    const nets = new Set(), circuits = new Set(), tubes = new Set();
+    for (const id of desc.networks || []) if (id != null) nets.add(id);
+    for (const c of desc.circuits || []) if (c != null && c >= 0) circuits.add(c);
+    for (const id of desc.tubes || []) if (id != null) tubes.add(id);
+    if (hasBuildings) {
+      const li = this.logiIndex(), pi = this.powerIndex();
+      for (const raw of desc.buildings || []) {
+        const key = String(raw), ns = li.get(key); if (ns) for (const n of ns) nets.add(n);
+        const cs = pi.get(key); if (cs) for (const c of cs) circuits.add(c);
+      }
+    }
+    // Any selection dims every network type it isn't a member of: a thing with no belt/pipe, power
+    // or hypertube membership leaves every network of that type dimmed, not exempt.
+    const power = { circuits, groups: new Set() };
+    for (const c of circuits) { const g = PowerNet.groupOf?.get(c); if (g != null) power.groups.add(g); }
+    return {
+      nets, tubes, power,
+      netFaded: id => !nets.has(id),
+      tubeFaded: id => !tubes.has(id),
+      powerFaded: cs => !(cs || []).some(c => power.circuits.has(c) || (PowerNet.groupOf?.get(c) != null && power.groups.has(PowerNet.groupOf.get(c)))),
+      fadesPoint(p) {
+        if (POWER_KEYS.has(p.layer)) return this.powerFaded(p.circuits);
+        if (p.layer === "pumps" || p.layer === "headlift") {
+          const id = p.pump ? p.pump.n : p.net;
+          return id != null && !nets.has(id);
+        }
+        if (p.layer === "hents" || p.layer === "hexits") return p.net != null && this.tubeFaded(p.net);
+        return false;
+      },
+    };
+  },
+  buildings(ids = [], circuits = []) { return { buildings: [...ids], circuits: [...circuits].filter(c => c != null && c >= 0) }; },
+};
+
 function poleTip(x) {
   const full = x.Connections >= x.MaxConnections;
   return Pop.head(x.Name, { id: shortId(x.ID), sub: x.kind === "towers" ? "power tower" : x.kind === "outlets" ? "wall outlet" : "power pole",
@@ -489,25 +590,52 @@ function pstorageTip(x) {
       (t(g.BatteryTimeFull) ? Pop.row("Full in", g.BatteryTimeFull) : "") + (t(g.BatteryTimeEmpty) ? Pop.row("Empty in", g.BatteryTimeEmpty) : "") : "") +
     Pop.sec("This one") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.gridWhere(pi.CircuitID, x.location);
 }
-function drawPowerLines(mv, keep) {
+function drawPowerLines(mv, keep, selected, hover) {
   if (!mv.isOn("wires") || !PowerNet.wires.length) return;
-  const ctx = mv.ctx; ctx.lineWidth = Math.max(0.7, Math.min(1.8, mv.view.s * 2));
+  const ctx = mv.ctx, lw = Math.max(0.7, Math.min(1.8, mv.view.s * 2));
+  ctx.lineWidth = lw;
   // red when the grid is off: fuse tripped, or nothing to power it (no capacity, no production, no charge in its batteries)
   const off = new Set((PowerNet.grids || []).filter(g => g.FuseTriggered ||
     !(g.PowerCapacity > 0 || g.PowerProduction > 0 || (g.BatteryCapacity > 0 && g.BatteryPercent > 0))).map(g => g.CircuitGroupID));
   const nopower = circuits => off.size > 0 && (circuits || []).some(c => off.has(PowerNet.groupOf.get(c)));
+  const wirePath = list => { for (const w of list) { const a = mv.toScreen(w.a), b = mv.toScreen(w.b); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); } };
   for (const faded of [true, false]) {   // lines off the highlighted grid first, faint; then the rest on top
     for (const bad of [false, true]) {   // yellow first; unpowered/tripped red on top so it reads clearly
       ctx.strokeStyle = bad ? (faded ? "rgba(239,95,95,.22)" : "rgba(239,95,95,.7)")
                             : (faded ? "rgba(242,214,78,.12)" : "rgba(242,214,78,.7)");
       ctx.beginPath();
       for (const w of PowerNet.wires) {
-        if (!keep(w.circuits) || !!mv.opts.fade?.(w) !== faded || nopower(w.circuits) !== bad) continue;
+        const off = !!mv.opts.fade?.(w) || !!mv.netFocus?.powerFaded(w.circuits);
+        if (!keep(w.circuits) || off !== faded || nopower(w.circuits) !== bad) continue;
         const a = mv.toScreen(w.a), b = mv.toScreen(w.b); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
       }
       ctx.stroke();
     }
   }
+  // Selected generator/switch grids and hovered grids: an orange halo outside the wires, then their own
+  // yellow/red lines redrawn over the casing. Picking a grid in the picker does not select a network itself.
+  const ids = x => [...new Set([].concat(x ?? []).filter(id => id != null).map(String))];
+  const wiresOf = (wanted, skipped = []) => {
+    const yes = new Set(wanted), no = new Set(skipped);
+    return PowerNet.wires.filter(w => keep(w.circuits) && (w.circuits || []).some(c => yes.has(String(PowerNet.groupOf.get(c))))
+      && !(w.circuits || []).some(c => no.has(String(PowerNet.groupOf.get(c)))));
+  };
+  const outline = (list, alpha) => {
+    if (!list.length) return;
+    strokeNetworkOutline(mv, () => wirePath(list), lw, alpha);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const bad of [false, true]) {
+      const part = list.filter(w => nopower(w.circuits) === bad);
+      if (!part.length) continue;
+      ctx.globalAlpha = .95; ctx.strokeStyle = bad ? "rgba(239,95,95,.95)" : "rgba(242,214,78,.95)";
+      ctx.lineWidth = lw; ctx.beginPath(); wirePath(part); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  };
+  const picked = ids(selected);
+  outline(wiresOf(picked), 1);
+  const hovered = ids(hover).filter(id => !picked.includes(id));
+  outline(wiresOf(hovered, picked), 0.5);
 }
 
 // Storage on any map: MapView({ storage: s => bool }) adds a layer per kind of storage (containers, boxes, fluid
@@ -637,16 +765,33 @@ const entranceTip = e => Pop.head("Hypertube Entrance", { id: shortId(e.id), sub
   Pop.sec("Entrance") + Pop.row("Power", Pop.mw(e.mw, e.max)) + Pop.grid(e.circuit) + Pop.where(e) + tubeNet(e.n);
 const exitTip = (x, net) => Pop.head("Open Tube End", { sub: "rides shoot out here", status: launchAngle(x.pitch), color: TUBE_COLOR }) +
   Pop.sec("Launch") + Pop.row("Points", launchAngle(x.pitch)) + Pop.row("Facing", Pop.compass(x.heading)) + Pop.where(x) + tubeNet(net);
-function drawHypertubes(mv, keep) {
+function drawHypertubes(mv, keep, hi, hover) {
   if (!mv.isOn("tubes") || !Hyper.tubes.length) return;
   const ctx = mv.ctx, w = Math.max(1.6, Math.min(4, 1.8 * Math.sqrt(mv.view.s / 0.3)));
   ctx.lineCap = "round"; ctx.lineJoin = "round";
   const path = list => { for (const t of list) { const ip = t.ip || (t.ip = t.pts.map(([x, y]) => worldToImg(x, y)));
     ip.forEach((q, i) => { const s = mv.toScreen(q); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); }); } };
   const list = Hyper.tubes.filter(t => keep(t.n));
-  ctx.globalAlpha = 0.95; ctx.strokeStyle = TUBE_COLOR; ctx.lineWidth = w * 2.2; ctx.beginPath(); path(list); ctx.stroke();
-  ctx.strokeStyle = "#0d1013"; ctx.lineWidth = Math.max(0.8, w * 0.8); ctx.beginPath(); path(list); ctx.stroke();
-  ctx.globalAlpha = 1;
+  const paint = (segs, alpha = .95) => {
+    if (!segs.length) return;
+    const width = w * 2.2;
+    ctx.globalAlpha = alpha; ctx.strokeStyle = TUBE_COLOR; ctx.lineWidth = width; ctx.beginPath(); path(segs); ctx.stroke();
+    ctx.globalAlpha = alpha; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = Math.max(0.8, w * .8);
+    ctx.beginPath(); path(segs); ctx.stroke(); ctx.globalAlpha = 1;
+  };
+  const faded = mv.netFocus ? list.filter(t => mv.netFocus.tubeFaded(t.n)) : [], bright = mv.netFocus ? list.filter(t => !mv.netFocus.tubeFaded(t.n)) : list;
+  paint(faded, .25);
+  paint(bright);
+  const ids = x => [...new Set([].concat(x ?? []).filter(id => id != null).map(String))];
+  const paintIds = new Set(ids(hi));
+  const drawOne = (id, alpha) => {
+    const segs = list.filter(t => String(t.n) === id);
+    if (!segs.length) return;
+    strokeNetworkOutline(mv, () => path(segs), w * 2.2, alpha);
+    paint(segs);
+  };
+  for (const id of paintIds) drawOne(id, 1);
+  for (const id of ids(hover)) if (!paintIds.has(id)) drawOne(id, 0.5);
 }
 
 // Right-click any map: "open this spot in another tab's map". The view (centre in image coords + zoom) waits in
@@ -718,8 +863,8 @@ const FactorySrc = {
       mv.setShared("machines", prod.machines.filter(m => m.loc).map(m => ({ id: m.id, x: m.loc.x, y: m.loc.y, z: m.loc.z, color: Production.M_STATUS[m.status].color, st: m.status,
         label: `${m.building}${m.recipe ? " · " + m.recipe : ""} · ${Production.M_STATUS[m.status].label}`, tab: "production",
         tip: () => Production.machinePop(this.prod.machines.find(x => x.id === m.id) || m) })));
-      mv.setShared("gens", (prod.gens || []).map(g => pt(g, { label: `${g.Name} · ${fmtNum(g.out)} MW`, color: g.status === "running" ? GEN_COLOR : Power.G_STATUS[g.status].color, st: g.status, tab: "power",
-        tip: () => Power.genPop(g) })).filter(Boolean));
+      mv.setShared("gens", (prod.gens || []).map(g => pt(g, { circuits: g.PowerInfo?.CircuitID >= 0 ? [g.PowerInfo.CircuitID] : null,
+        label: `${g.Name} · ${fmtNum(g.out)} MW`, color: g.status === "running" ? GEN_COLOR : Power.G_STATUS[g.status].color, st: g.status, tab: "power", tip: () => Power.genPop(g) })).filter(Boolean));
     }
     mv.setShared("hub", (this.d.getTradingPost || []).map(o => pt(o, { label: o.Name, tip: () => hubTip(o) })).filter(Boolean));
     if (this.sinks) mv.setShared("sinks", this.sinks.map(s => ({ id: s.id, x: s.x, y: s.y, z: s.z, color: s.on ? SINK_COLOR : "var(--bad)", st: s.on ? "on" : "off", tab: "sink",
@@ -744,7 +889,7 @@ const VehSrc = {
     for (const f of this.listeners) f();
   },
   push(mv) {
-    mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, z: v.loc.z, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles",
+    mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, z: v.loc.z, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles", rail: v.rail || null,
       label: `${v.type} ${shortId(v.id)} · ${Vehicles.statusLabel(v)}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
   },
 };
@@ -958,7 +1103,8 @@ class MapView {
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!l.always || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
-    this.points = {}; this.hoverId = null; this.fitted = false;
+    this.points = {}; this.hoverId = null; this.hoverPower = null; this.hoverTube = null; this.hoverRail = null; this.hoverLogi = null; this.pickGrid = null; this.fitted = false;
+    this.netFocusDesc = null; this.netFocus = null;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
     // remembered on/off per map (".v3": the defaults changed when every map got every layer, so start over once)
     this.storeKey = opts.storeKey + ".v3";
@@ -1100,15 +1246,37 @@ class MapView {
       const hit = opts.logistics ? this.nearestSegment(ix, iy) : null;
       if (p && hit && p._d > 6 && hit.d < p._d) p = null;
       const seg = !p && hit ? hit.seg : null, netId = seg ? seg.n : null;
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      // Every network has the same hover rule: its markers outline the network faintly, just like its picker or table row.
+      const eqIds = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+      const power = p?.circuits ? [...new Set(p.circuits.map(c => PowerNet.groupOf.get(c)).filter(g => g != null))] : null;
+      const tube = p?.net != null && (p.layer === "hents" || p.layer === "hexits") ? [p.net] : null;
+      let logi = null;
+      const logiShown = kind => (kind === "belt"
+        ? ["belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "lifts", "beltbn"]
+        : ["pipe1", "pipe2", "pumps", "headlift", "pipebn"]).some(k => this.isOn(k));
+      const keepLogi = id => { const n = Logistics.byId?.get(id); return logiShown(n?.kind || "pipe") && opts.logistics({ n: id, p: n?.p, w: n?.w }); };
+      if (p?.storage != null && Logistics.networks?.length) {
+        const ids = [...new Set(Logistics.networks.filter(n => (n.st || []).some(x => String(x) === String(p.storage))
+          && logiShown(n.kind) && opts.logistics({ n: n.id, p: n.p, w: n.w })).map(n => n.id))];
+        if (ids.length) logi = ids;
+      } else if (p?.pump?.n != null) { if (keepLogi(p.pump.n)) logi = [p.pump.n]; }
+      else if (p?.net != null && p.layer === "headlift") { if (keepLogi(p.net)) logi = [p.net]; }
+      let rail = null;
+      if (p?.rail) { if (p._rail == null) p._rail = Vehicles.railAt?.(p) ?? null; rail = p._rail; }
+      else if (!p && !seg && Vehicles.railAt) { const st = Vehicles.stationAt(mx, my, this); if (st?.kind === "train") rail = Vehicles.railAt(st.s.location); }
+      if (!eqIds(power, this.hoverPower)) { this.hoverPower = power?.length ? power : null; this.draw(); }
+      if (!eqIds(tube, this.hoverTube)) { this.hoverTube = tube; this.draw(); }
+      if (!eqIds(logi, this.hoverLogi)) { this.hoverLogi = logi; this.draw(); }
+      if (rail !== this.hoverRail) { this.hoverRail = rail; this.draw(); }
       if ((p && p.id) !== this.hoverId) { this.hoverId = p ? p.id : null; opts.onHover && opts.onHover(p); this.draw(); }
       if (netId !== this.hoverNet) { this.hoverNet = netId; opts.onNetHover && opts.onNetHover(netId); this.draw(); }
       const tip = p ? (p.tip ? p.tip() : p.layer === "players" || !opts.tooltip ? p.label && `<div class="row"><span>${esc(p.label)}</span></div>` : opts.tooltip(p))
                     : seg ? netTooltip(Logistics.byId?.get(netId), seg)
-                    : opts.extraTip ? opts.extraTip(e.clientX - r.left, e.clientY - r.top)   // things the tab draws itself (stations, moving vehicles)
-                    : this.stationTip(e.clientX - r.left, e.clientY - r.top);
-      this.goal = p || (seg ? this.mouseWorld : tip ? (opts.goalAt ? opts.goalAt(e.clientX - r.left, e.clientY - r.top) : Vehicles.stationAt(e.clientX - r.left, e.clientY - r.top, this)?.s.location) || this.mouseWorld : null);
+                    : opts.extraTip ? opts.extraTip(mx, my)   // things the tab draws itself (stations, moving vehicles)
+                    : this.stationTip(mx, my);
+      this.goal = p || (seg ? this.mouseWorld : tip ? (opts.goalAt ? opts.goalAt(mx, my) : Vehicles.stationAt(mx, my, this)?.s.location) || this.mouseWorld : null);
       if (tip) { showPopAt(tip, e.clientX, e.clientY); if (this.goalNow()) this.popClear(e.clientX, e.clientY); } else hideCargoPop();
-      const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;
       if (!sel && !p && !seg && !this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) {
         const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: st.key };
@@ -1118,6 +1286,7 @@ class MapView {
     };
     const leave = keepPop => {
       if (this.hoverNet) { this.hoverNet = null; opts.onNetHover && opts.onNetHover(null); }
+      this.hoverPower = this.hoverTube = this.hoverRail = this.hoverLogi = null;
       this.tipAt = null;
       this.mouseWorld = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); }
       if (!keepPop) hideCargoPop();
@@ -1526,7 +1695,19 @@ class MapView {
     this.following = null; this.playerButton();
   }
   // a row was hovered: ring its marker (or outline its belt / pipe network), as if it were hovered here
-  highlight(id, net = null) { if (id !== this.hoverId || net !== (this.hoverNet ?? null)) { this.hoverId = id; this.hoverNet = net; this.draw(); } }
+  highlight(id, net = null) {
+    if (id === this.hoverId && net === (this.hoverNet ?? null)) return;
+    this.hoverId = id; this.hoverNet = net;
+    const p = id != null ? this.find(id) : null;
+    this.hoverPower = p?.circuits ? [...new Set(p.circuits.map(c => PowerNet.groupOf.get(c)).filter(g => g != null))] : null;
+    this.hoverTube = p?.net != null && (p.layer === "hents" || p.layer === "hexits") ? [p.net] : null;
+    this.draw();
+  }
+  // Power's horizontal grid picker: preview that grid's network in faint orange (null clears it)
+  highlightGrid(id) {
+    if (String(id ?? "") === String(this.pickGrid ?? "")) return;
+    this.pickGrid = id ?? null; this.draw();
+  }
   // rebuild the open hover popup in place (e.g. Power tab's 2s getPower refresh) without moving the mouse
   refreshHoverTip() {
     if (!this.tipAt || this.hoverId == null || cargoPop.style.display !== "block" || cargoPop.dataset.clip) return;
@@ -1537,6 +1718,8 @@ class MapView {
   // emphasis: Map id -> ring colour, for what's selected (null clears it); preview: the same for what hovering shows, ringed faintly.
   // Nothing else fades: that's opts.fade
   setEmphasis(m, preview) { this.emphasis = m && m.size ? m : null; this.preview = preview && preview.size ? preview : null; this.draw(); }
+  // Selected thing's directly touching networks: these stay bright, every other network fades (see NetFocus)
+  setNetFocus(desc) { this.netFocusDesc = desc || null; this.draw(); }
   // How anything on a map is picked out, a marker or something a tab draws itself: one ring around it, always this thick.
   // Faint: it's only hovered (or what hovering shows); strong: it's selected; dashed: the map is following it. Each dash is an
   // arc of its own: Safari 27 draws a path that's one arc() solid, whatever setLineDash says (bugs.webkit.org 333223)
@@ -1673,12 +1856,13 @@ class MapView {
       if (sw > 0 && sh > 0) ctx.drawImage(mapImg, sx, sy, sw, sh, v.ox + sx * v.s, v.oy + sy * v.s, sw * v.s, sh * v.s);
       ctx.fillStyle = `rgba(10,12,16,${this.opts.dim ?? 0.45})`; ctx.fillRect(0, 0, r.width, r.height);
     }
+    this.netFocus = NetFocus.resolve(this.netFocusDesc);
     const under = () => {   // lines and the tab's own drawing, under the markers
       if (this.isOn("caves")) { ctx.save(); drawCaves(this); ctx.restore(); }
-      if (this.opts.powerNet) { ctx.save(); drawPowerLines(this, this.opts.powerNet); ctx.restore(); }
-      if (this.opts.logistics) { ctx.save(); drawLogistics(this, this.opts.logistics, this.opts.highlight?.(), [this.hoverNet, ...this.opts.lit?.() ?? []]); ctx.restore(); }   // under everything else
-      if (this.opts.hypertubes) { ctx.save(); drawHypertubes(this, this.opts.hypertubes); ctx.restore(); }
-      if (!this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) { ctx.save(); Vehicles.drawNetwork(this, k => this.isOn(k)); ctx.restore(); }
+      if (this.opts.powerNet) { ctx.save(); drawPowerLines(this, this.opts.powerNet, this.opts.powerHighlight?.(), [...this.hoverPower || [], ...this.pickGrid != null ? [this.pickGrid] : []]); ctx.restore(); }
+      if (this.opts.logistics) { ctx.save(); drawLogistics(this, this.opts.logistics, this.opts.highlight?.(), [this.hoverNet, ...this.hoverLogi || [], ...this.opts.lit?.() ?? []]); ctx.restore(); }   // under everything else
+      if (this.opts.hypertubes) { ctx.save(); drawHypertubes(this, this.opts.hypertubes, null, this.hoverTube); ctx.restore(); }
+      if (!this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) { ctx.save(); Vehicles.drawNetwork(this, k => this.isOn(k), { railHover: this.hoverRail, fadeRail: !!this.netFocus, fadeLink: this.netFocus ? (() => true) : null, fade: (s, kind) => this.opts.fade?.({ id: s.ID, layer: STATION_LAYER[kind], station: s, circuits: s.PowerInfo?.CircuitID != null ? [s.PowerInfo.CircuitID] : null }) }); ctx.restore(); }
       if (this.opts.draw) { ctx.save(); this.opts.draw(ctx, performance.now(), this); ctx.restore(); }
     };
     under();
@@ -1689,7 +1873,7 @@ class MapView {
       this.pass = lf; try { under(); } finally { this.pass = null; }
     }
     const lgHit = (p, l) => lf.keys ? lf.keys.has(l.key) : l.legend === lf.set && (lf.st == null || this.pointSel(p)?.st === lf.st);
-    const fade = p => this.opts.fade?.(p) ? 0.18 : 1;
+    const fade = p => (this.opts.fade?.(p) || this.netFocus?.fadesPoint(p)) ? 0.18 : 1;
     const isSel = p => this.emphasis?.has(p.id) || this.picked?.id === p.id;
     const ringed = p => isSel(p) || this.preview?.has(p.id) || this.following?.id === p.id;
     const ring = (p, s, rad) => this.ring(s, rad + 4, p.id, isSel(p), this.emphasis?.get(p.id) || !isSel(p) && this.preview?.get(p.id), p.label || p.name);

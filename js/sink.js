@@ -158,7 +158,7 @@ const SinkTab = (() => {
       const p = seen.get(f.src) || { id: f.src, x: f.x, y: f.y, z: Production.machine?.(f.src)?.loc?.z, items: new Map(), sinks: new Set() };
       p.items.set(f.item, f); p.sinks.add(r.id); seen.set(f.src, p);
     }
-    map.setPoints("feeds", [...seen.values()].map(p => ({ ...p, label: [...p.items.values()].map(f => `${f.building} · ${f.recipe}`)[0],
+    map.setPoints("feeds", [...seen.values()].map(p => ({ ...p, tab: "production", label: [...p.items.values()].map(f => `${f.building} · ${f.recipe}`)[0],
       tip: () => { const f0 = [...p.items.values()][0], m = Production.machine?.(p.id);
         return m ? Production.machinePop(m) + Pop.sec("Feeds") + [...p.sinks].map(id => Pop.note(esc(rows.find(r => r.id === id)?.name || ""), "")).join("")
           : Pop.head(f0.building, { id: shortId(p.id), sub: esc(f0.recipe) }) + Pop.sec("Sends to the sinks") +
@@ -178,7 +178,12 @@ const SinkTab = (() => {
     for (const src of it ? it.srcs : r ? r.feeds.map(f => f.src) : []) em.set(src, "var(--produce)");
     return em;
   }
-  function emphasize() { if (map) map.setEmphasis(rings(sel, selItem), preview && rings(preview.sink, preview.item)); }
+  function emphasize() {
+    if (!map) return;
+    const em = rings(sel, selItem);
+    map.setEmphasis(em, preview && rings(preview.sink, preview.item));
+    map.setNetFocus(sel || selItem ? NetFocus.buildings([...em.keys()]) : null);
+  }
   function setPreview(sink, item) {
     const p = sink && sink !== sel ? { sink } : item && item !== selItem ? { item } : null;
     if (p?.sink !== preview?.sink || p?.item !== preview?.item) { preview = p; emphasize(); }
@@ -256,7 +261,8 @@ const SinkTab = (() => {
       ],
       fade: p => !!map.emphasis && (p.layer === "sinks" || p.layer === "feeds") && !map.emphasis.has(p.id),
       onClick: p => { if (!p) { if (sel || selItem) select(null); return; }   // empty map
-        const s = p.layer === "sinks" ? p.id : p.sinks?.has(sel) ? sel : [...(p.sinks || [])][0]; if (s) pick(s, true); return s; },
+        if (p.layer !== "sinks") return false;   // feeder machines are tagged to open Production
+        pick(p.id, true); return true; },
       onHover: p => { sinkTable.highlight(p && (r => r.id === p.id || p.sinks?.has(r.id))); setPreview(p?.layer === "sinks" && p.id); },
     });
     onPick($("skSinks"), "tr[data-sink]", tr => pick(tr.dataset.sink));

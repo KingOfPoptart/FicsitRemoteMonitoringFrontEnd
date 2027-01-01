@@ -399,7 +399,9 @@ const Production = (() => {
   let preview = "";
   function emphasize() {
     const rings = item => new Map(machineTable.filtered.filter(m => relation(m, item)).map(m => [m.id, relation(m, item) === "make" ? "var(--produce)" : "var(--consume)"]));
-    map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]]) : selected && rings(selected), preview && preview !== selected && rings(preview));
+    const em = selMachine ? new Map([[selMachine, "#fa9549"]]) : selected && rings(selected);
+    map.setEmphasis(em, preview && preview !== selected && rings(preview));
+    map.setNetFocus(selMachine || selected ? NetFocus.buildings(em ? [...em.keys()] : []) : null);
   }
   const byId = id => machines.find(m => m.id === id);
   function setPreview(item) { if (item !== preview) { preview = item; emphasize(); } }
