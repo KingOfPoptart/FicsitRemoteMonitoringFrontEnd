@@ -178,7 +178,12 @@ const SinkTab = (() => {
     for (const src of it ? it.srcs : r ? r.feeds.map(f => f.src) : []) em.set(src, "var(--produce)");
     return em;
   }
-  function emphasize() { if (map) map.setEmphasis(rings(sel, selItem), preview && rings(preview.sink, preview.item)); }
+  function emphasize() {
+    if (!map) return;
+    const em = rings(sel, selItem);
+    map.setEmphasis(em, preview && rings(preview.sink, preview.item));
+    map.setNetFocus(sel || selItem ? NetFocus.buildings([...em.keys()]) : null);
+  }
   function setPreview(sink, item) {
     const p = sink && sink !== sel ? { sink } : item && item !== selItem ? { item } : null;
     if (p?.sink !== preview?.sink || p?.item !== preview?.item) { preview = p; emphasize(); }

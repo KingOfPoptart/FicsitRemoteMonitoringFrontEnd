@@ -228,7 +228,18 @@ const Power = (() => {
     const side = sel?.kind === "sw" && swRow(sel.id);
     // a selected switch fades what's on neither side, except with All grids showing: then nothing fades
     offSides = side && !grid().all && new Set([...side.feed.circuits, ...side.ctrl.circuits]);
-    map.setEmphasis(sel && RING[sel.kind](sel), preview && !same(preview, sel) && RING[preview.kind](preview));
+    const em = sel && RING[sel.kind](sel);
+    map.setEmphasis(em, preview && !same(preview, sel) && RING[preview.kind](preview));
+    let focus = null;
+    if (sel) {
+      if (sel.kind === "gen" || sel.kind === "sw") focus = NetFocus.buildings([sel.id], selCircuits(sel) || []);
+      else if (sel.kind === "lay") focus = NetFocus.buildings([...(em?.keys() || [])], [sel.circuit]);
+      else if (sel.kind === "bar") focus = NetFocus.buildings([...(em?.keys() || [])]);
+    } else if (ui.grid !== "all") {
+      const g = grid();
+      if (g?.AssociatedCircuits) focus = NetFocus.buildings([], g.AssociatedCircuits);
+    }
+    map.setNetFocus(focus);
   }
   function setPreview(s) { if (!same(s, preview)) { preview = s; emphasize(); } }
   function select(s) {

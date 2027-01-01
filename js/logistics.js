@@ -138,6 +138,9 @@ function makeNetTab(kind) {
     onNet = new Set(sel?.kind === "net" ? net(sel.id)?.st || [] : []);
     onBuildings = new Set(sel?.kind === "net" ? net(sel.id)?.buildings || [] : []);
     map.setEmphasis(!sel ? null : sel.kind === "net" ? onto(sel.id) : new Map([[sel.id, "#fa9549"]]), hoverNet && !isSel("net", hoverNet) && onto(hoverNet));
+    map.setNetFocus(!sel ? null : sel.kind === "net" ? { networks: [sel.id] }
+      : sel.kind === "st" ? NetFocus.buildings([sel.id])
+      : { buildings: [sel.id], networks: [...selNets()].filter(id => id != null) });
   }
   function setPreview(n, at = hoverAt) { n = net(n)?.kind === kind ? n : null; if (n !== hoverNet || at !== hoverAt) { hoverNet = n; hoverAt = at; emphasize(); } }
   function select(k, x) {
