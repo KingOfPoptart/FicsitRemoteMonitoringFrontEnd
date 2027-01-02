@@ -1258,8 +1258,10 @@ class MapView {
       let p = this.nearest(e.clientX - r.left, e.clientY - r.top);
       const hit = opts.logistics ? this.nearestSegment(ix, iy) : null;
       if (p && hit && p._d > 6 && hit.d < p._d) p = null;
-      const seg = !p && hit ? hit.seg : null, netId = seg ? seg.n : null;
       const mx = e.clientX - r.left, my = e.clientY - r.top;
+      // (a station, drawn by the transport network, goes before a line just like a marker: most have a belt or pipe running into them)
+      const st = !p && hit ? Vehicles.stationAt(mx, my, this) : null, onSt = st && (st.d <= 6 || st.d <= hit.d);
+      const seg = !p && hit && !onSt ? hit.seg : null, netId = seg ? seg.n : null;
       // Every network has the same hover rule: its markers outline the network faintly, just like its picker or table row.
       const eqIds = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
       const power = p?.circuits ? [...new Set(p.circuits.map(c => PowerNet.groupOf.get(c)).filter(g => g != null))] : null;
