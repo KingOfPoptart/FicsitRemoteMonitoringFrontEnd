@@ -260,10 +260,13 @@ function strokeNetworkOutline(mv, path, width, alpha = 1) {
   ctx.strokeStyle = "rgba(13,16,19,.95)"; ctx.lineWidth = width + 2; ctx.beginPath(); path(); ctx.stroke();  // 1 px dark gap
   ctx.restore();
 }
+// how wide a belt is drawn at a zoom (a pipe is 2.2 times that), and half a lift marker's side: both stay visible zoomed out
+const logiWidth = s => Math.max(1.3, Math.min(3, 1.4 * Math.sqrt(s / 0.3)));
+const liftRadius = w => Math.max(3.5, Math.min(7.5, w * 2.6));
 function drawLogistics(mv, keep, hi, hover) {
   hi = [].concat(hi ?? []); hover = [...new Set([].concat(hover ?? []))];   // network ids: the selected one; those under the mouse, or that what's selected is on (once each: drawn twice, a faint outline isn't faint)
   const nf = mv.netFocus, faded = id => nf ? nf.netFaded(id) : hi.length > 0 && !hi.includes(id);
-  const ctx = mv.ctx, v = mv.view, w = Math.max(1.3, Math.min(3, 1.4 * Math.sqrt(v.s / 0.3)));   // stays visible zoomed out
+  const ctx = mv.ctx, v = mv.view, w = logiWidth(v.s);
   ctx.lineCap = "round"; ctx.lineJoin = "round";
   const path = segs => { for (const b of segs) { const ip = b.ip || (b.ip = b.pts.map(([x, y]) => worldToImg(x, y)));
     ip.forEach((q, i) => { const s = mv.toScreen(q); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); }); } };
@@ -318,7 +321,7 @@ function drawLogistics(mv, keep, hi, hover) {
   // conveyor lifts: belt pieces that go straight up, so a marker on top of the belts (belt colour by tier, ↕)
   const bnOn = mv.isOn("beltbn");
   if (set("lifts") && (mv.isOn("lifts") || bnOn)) {
-    const r = Math.max(3.5, Math.min(7.5, w * 2.6));
+    const r = liftRadius(w);
     for (const l of Logistics.lifts) {
       const bn = l.bn && bnOn;
       if (!keep(l) || !(bn || mv.isOn("lifts"))) continue;
@@ -1383,27 +1386,28 @@ class MapView {
     this.draw();
   }
   // the belt / pipe under the cursor (image coords), among the ones this map shows; null if none within ~7 px.
-  // A visible bottleneck is drawn over the other lines, so it also wins the hit anywhere in that band; distance
-  // decides between bottlenecks and between the ordinary pieces underneath.
+  // What's drawn on top goes first where it's drawn: a visible bottleneck's dashes and the lifts' markers, before the other
+  // lines. Distance decides between those, and where the cursor is only near things: a line right under it isn't lost to a
+  // bottleneck beside it.
   nearestSegment(ix, iy) {
-    const tol = 7 / this.view.s, keep = this.opts.logistics;
+    const s = this.view.s, tol = 7 / s, keep = this.opts.logistics, w = logiWidth(s), r = (liftRadius(w) + 1) / s;
     let best = null, bd = tol, bestKey = null, bestRank = 2;
     const take = (d, rank, b, key) => {
-      if (d >= tol || rank > bestRank || rank === bestRank && d >= bd) return;
+      if (d >= tol || rank > bestRank || rank === bestRank && (b.pts ? d >= bd : d > bd)) return;   // (a lift right on the end of a belt: the lift)
       bd = d; best = b; bestKey = key; bestRank = rank;
     };
     for (const [kind, list] of [["belt", Logistics.belts], ["pipe", Logistics.pipes]]) {
-      const bnOn = this.isOn(kind + "bn");
+      const bnOn = this.isOn(kind + "bn"), dashes = ((kind === "pipe" ? w * 2.2 : w) / 2 + 3) / s;   // half the dashes' width with their dark edge, and 1 px
       for (const b of list) {
         if (!this.isOn(kind + b.t) || !keep(b)) continue;
-        const rank = b.bn && bnOn ? 0 : 1;
         const ip = b.ip || (b.ip = b.pts.map(([x, y]) => worldToImg(x, y)));
         const bx = b.bx || (b.bx = ip.reduce((a, q) => [Math.min(a[0], q.x), Math.min(a[1], q.y), Math.max(a[2], q.x), Math.max(a[3], q.y)], [1e9, 1e9, -1e9, -1e9]));
         if (ix < bx[0] - tol || ix > bx[2] + tol || iy < bx[1] - tol || iy > bx[3] + tol) continue;
         for (let i = 1; i < ip.length; i++) {
           const a = ip[i - 1], c = ip[i], dx = c.x - a.x, dy = c.y - a.y, L = dx * dx + dy * dy;
           const t = L ? Math.max(0, Math.min(1, ((ix - a.x) * dx + (iy - a.y) * dy) / L)) : 0;
-          take(Math.hypot(ix - (a.x + t * dx), iy - (a.y + t * dy)), rank, b, kind + b.t);
+          const d = Math.hypot(ix - (a.x + t * dx), iy - (a.y + t * dy));
+          take(d, b.bn && bnOn && d <= dashes ? 1 : 2, b, kind + b.t);
         }
       }
     }
@@ -1411,8 +1415,8 @@ class MapView {
       const bnOn = this.isOn("beltbn");
       for (const l of Logistics.lifts) {
         if (!keep(l)) continue;
-        const q = l.ip || (l.ip = worldToImg(l.x, l.y));
-        take(Math.hypot(ix - q.x, iy - q.y) * 0.5, l.bn && bnOn ? 0 : 1, l, "lifts");
+        const q = l.ip || (l.ip = worldToImg(l.x, l.y)), on = Math.max(Math.abs(ix - q.x), Math.abs(iy - q.y)) <= r;
+        take(Math.hypot(ix - q.x, iy - q.y) * 0.5, !on ? 2 : l.bn && bnOn ? 0 : 1, l, "lifts");
       }
     }
     return best && { seg: best, d: bd * this.view.s, key: bestKey };   // distance in screen px
