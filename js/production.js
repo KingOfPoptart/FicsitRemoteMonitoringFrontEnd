@@ -57,7 +57,10 @@ const Production = (() => {
     const o = { id: m.ID, building: m.Name, recipe: m.Recipe || "", recipeCls: m.RecipeClassName || "", producing: !!m.IsProducing, extractor, outputs, inputs, eff,
       clock: m.ManuSpeed ?? 100, shards: m.PowerShards || 0, sloops: m.Somersloops || 0,
       mw: m.PowerInfo?.PowerConsumed || 0, maxMw: m.PowerInfo?.MaxPowerConsumed || 0, circuit: m.PowerInfo?.CircuitGroupID, circuitId: m.PowerInfo?.CircuitID,
-      fuse: !!m.PowerInfo?.FuseTriggered, inv: { in: m.InputInventory || [], out: m.OutputInventory?.length ? m.OutputInventory : m.production || [] }, loc: m.location };
+      fuse: !!m.PowerInfo?.FuseTriggered,
+      // Extractors report their stored output in production; for factory machines that field is recipe metadata,
+      // not their buffer (a stopped machine with an empty OutputInventory still lists its recipe's product count).
+      inv: { in: m.InputInventory || [], out: extractor ? (m.production || []) : (m.OutputInventory || []) }, loc: m.location };
     o.status = machineStatus({ ...m, eff }, o);
     if (o.status === "partial" && outputs.length === 1 && stuckOn(o)?.kind === "full") o.status = "backed";   // makes more than is used: nothing wrong with it
     if (!WORKING.includes(o.status)) o.eff = m.IsConfigured && !m.IsPaused ? eff : 0;
@@ -431,10 +434,14 @@ const Production = (() => {
   // an output that can't fit another cycle's worth = blocked; an input holding less than one cycle needs = starved.
   // Productivity is the game's moving average, so a machine that just recovered still reads low for a while.
   const SLOOP_SLOTS = { Constructor: 1, Smelter: 1, Assembler: 2, Foundry: 2, Refinery: 2, Converter: 2, Manufacturer: 4, Blender: 4, "Particle Accelerator": 4, "Quantum Encoder": 4 };
+  // FRM reports one stack's capacity for fluids (50 m³), but the Quantum Encoder's input and output fluid
+  // buffers hold 100 m³ each; its grouped inventory can therefore report 100 against MaxAmount 50.
+  const FLUID_BUFFER_M3 = { "Quantum Encoder": 100 };
+  const bufferCap = (m, i) => !i ? 0 : isFluid(i.Name) ? Math.max(i.MaxAmount || 0, FLUID_BUFFER_M3[m.building] || 0) : (i.MaxAmount || 0);
   function backedOutputs(m) {
     const cyc = cycles.get(m.recipeCls), boost = 1 + (m.sloops || 0) / (SLOOP_SLOTS[m.building] || 1);
     return m.outputs.filter(o => {
-      const b = m.inv.out.find(i => i.Name === o.name), n = b?.Amount || 0, cap = b?.MaxAmount || 0, per = (cyc?.outs.get(o.name) || 0) * boost;
+      const b = m.inv.out.find(i => i.Name === o.name), n = b?.Amount || 0, cap = bufferCap(m, b), per = (cyc?.outs.get(o.name) || 0) * boost;
       return cap > 0 && (n >= cap * 0.8 || (per && n + per > cap));
     });
   }
@@ -449,7 +456,7 @@ const Production = (() => {
     if (backed.length) return { kind: "full", items: backed };
     // starved: under two cycles' worth in the buffer (nearly empty when the recipe isn't known)
     const starved = m.extractor ? [] : m.inputs.filter(i => {
-      const b = have(m.inv.in, i.name), n = b?.Amount || 0, cap = b?.MaxAmount || 0, per = cyc?.ins.get(i.name) || 0;
+      const b = have(m.inv.in, i.name), n = b?.Amount || 0, cap = bufferCap(m, b), per = cyc?.ins.get(i.name) || 0;
       return per ? n < per * 2 : n < cap * 0.1;
     });
     return starved.length ? { kind: "starved", items: starved } : null;
@@ -487,8 +494,8 @@ const Production = (() => {
       popRow("Clock", `${pct(m.clock)}${m.shards ? ` <small>· ${m.shards} shard${m.shards > 1 ? "s" : ""}</small>` : ""}${m.sloops ? ` <small>· ${m.sloops} Somersloop${m.sloops > 1 ? "s" : ""}</small>` : ""}`) +
       popRow("Power", `${fmtNum(m.mw, 1)} <small>of ${fmtNum(m.maxMw, 1)} MW</small>`);
     const held = [...m.inv.in, ...m.inv.out].filter(i => i.Amount > 0);
-    if (held.length) html += popSection("Holding") + held.map(i => popRow(`${icon(i.Name, "icon sm")}${esc(i.Name)}`,
-      isFluid(i.Name) ? `${fmtNum(i.Amount, 1)} <small>m³</small>` : `${fmtNum(i.Amount)}${i.MaxAmount ? ` <small>/ ${fmtNum(i.MaxAmount)}</small>` : ""}`)).join("");
+    if (held.length) html += popSection("Holding") + held.map(i => { const fluid = isFluid(i.Name), cap = bufferCap(m, i);
+      return popRow(`${icon(i.Name, "icon sm")}${esc(i.Name)}`, `${fmtNum(i.Amount, fluid ? 1 : 0)}${cap ? ` <small>/ ${fmtNum(cap)}${fluid ? " m³" : ""}</small>` : fluid ? " <small>m³</small>" : ""}`); }).join("");
     return html + Pop.where(m.loc);
   }
   let extHist = {};
