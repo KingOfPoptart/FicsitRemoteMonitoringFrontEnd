@@ -17,13 +17,21 @@ const Pop = {
   sec: title => popSection(title),
   unit: u => ` <small>${u}</small>`,
   item: (name, v) => Pop.row(`${icon(name, "icon sm")}${esc(name)}`, v),
-  // inventory list: biggest first, "+N more" past max
-  items(inv, { max = 8, empty = "empty" } = {}) {
+  // inventory list: biggest first, "+N more" past max. FRM sends one entry per item with the amount summed over
+  // the slots it takes and MaxAmount = one stack (its stack size), so the room for that item is slots * MaxAmount
+  // when the caller knows the container's slot count (a 48-slot freight platform holds 4,800 of a 100-per-stack
+  // ore). An item can bring its own slot count instead (a train's cargo: the freight cars holding it, 32 slots each);
+  // without one the amount is shown alone. Fluids are in m³ and show / tankM3 when the tank's size is known (a
+  // fluid freight car 2,400 m³, a fluid platform or truck station 3,200 m³); a one-slot fuel buffer holds one
+  // fluid stack, so its slots * MaxAmount is its tank, and otherwise the m³ is shown alone.
+  items(inv, { max = 8, empty = "empty", slots = 0, tankM3 = 0 } = {}) {
     const amt = i => i.Amount ?? i.amount;
     const list = (inv || []).filter(i => amt(i) > 0).sort((a, b) => amt(b) - amt(a));
     if (!list.length) return Pop.note(empty);
-    return list.slice(0, max).map(i => { const name = i.Name ?? i.name, n = amt(i), cap = i.MaxAmount;
-      return Pop.item(name, fluidSet.has(name) || i.unit ? `${fmtNum(n, n < 10 ? 1 : 0)}${Pop.unit("m³")}` : `${fmtNum(n)}${cap && cap > 1 ? Pop.unit("/ " + fmtNum(cap)) : ""}`); }).join("") +
+    return list.slice(0, max).map(i => { const name = i.Name ?? i.name, n = amt(i), stack = i.MaxAmount ?? i.stack, fit = i.slots ?? slots, cap = fit && stack >= 1 ? fit * stack : 0;
+      if (fluidSet.has(name) || i.unit) { const tank = i.tankM3 || tankM3 || (fit === 1 && stack >= 1 ? stack : 0);
+        return Pop.item(name, `${fmtNum(n, n < 10 ? 1 : 0)}${tank ? Pop.unit(`/ ${fmtNum(tank)} m³`) : Pop.unit("m³")}`); }
+      return Pop.item(name, `${fmtNum(n)}${cap ? Pop.unit("/ " + fmtNum(cap)) : ""}`); }).join("") +
       (list.length > max ? Pop.note(`+${list.length - max} more`) : "");
   },
   // where it is: height and map position (metres, like the game's map)
@@ -719,7 +727,7 @@ function storageTip(s) {
                             status: s.kind === "crate" ? null : `${Math.round(s.frac * 100)}% full`, color: fullCol }) +
     storageWhy(s) +
     Pop.sec("Contents") + Pop.row(s.kind === "fluid" ? "Holding" : "Slots used", storageFill(s)) +
-    (s.kind === "fluid" ? Pop.row("Filling", `${fmtRate(s.fill)}${Pop.unit("m³/min")}`) + Pop.row("Draining", `${fmtRate(s.drain)}${Pop.unit("m³/min")}`) : Pop.items(s.items, { max: 10 })) +
+    (s.kind === "fluid" ? Pop.row("Filling", `${fmtRate(s.fill)}${Pop.unit("m³/min")}`) + Pop.row("Draining", `${fmtRate(s.drain)}${Pop.unit("m³/min")}`) : Pop.items(s.items, { max: 10, slots: s.slots })) +
     Pop.where(s.loc);
 }
 

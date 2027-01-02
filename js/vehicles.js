@@ -4,14 +4,14 @@
 const Vehicles = (() => {
   const root = $("tab-vehicles");
   const POLL_MS = LIVE_MS;
-  const TYPES = {   // order = filter order; size/shape for map markers; slots = inventory slots (wiki)
+  const TYPES = {   // order = filter order; size/shape for map markers; slots = inventory slots, carSlots = slots in a freight car, carTankM3 = m³ in a fluid freight car (wiki)
     "Factory Cart": { shape: "arrow", size: 7, slots: 1 },
     "Tractor":      { shape: "arrow", size: 8, slots: 25 },
     "Truck":        { shape: "arrow", size: 10, slots: 48 },
     "Fluid Truck":  { shape: "arrow", size: 10, tankM3: 3200 },
     "Explorer":     { shape: "arrow", size: 8, slots: 12 },
     "Cyber Wagon":  { shape: "arrow", size: 8, slots: 1 },
-    "Train":        { shape: "train", size: 9 },
+    "Train":        { shape: "train", size: 9, carSlots: 32, carTankM3: 2400 },
     "Drone":        { shape: "drone", size: 8, slots: 9 },
   };
   const typeOf = cls =>
@@ -72,7 +72,7 @@ const Vehicles = (() => {
       route: Array.isArray(c.Route) ? c.Route.map(w => ({ name: w.Name, next: w.IsNextStop, key: w.PathNodeGUID })) : null,
       nextStop: c.NextStop || "", autopilot: !!c.Autopilot, driver: c.Driver || "", pathName: c.PathName || "",
       fuel: (c.FuelInventory || []).filter(i => i.Amount > 0), fuelUse: c.FuelConsumption, hasFuel: c.HasFuel,
-      items: inv.map(i => tank ? { name: i.Name, amount: m3(i), unit: "m³" } : itemOf(i.Name, i.Amount)),
+      items: inv.map(i => tank ? { name: i.Name, amount: m3(i), unit: "m³" } : { ...itemOf(i.Name, i.Amount), MaxAmount: i.MaxAmount }),
       fill: Math.min(1, tank ? inv.reduce((a, i) => a + m3(i), 0) / tank : stacks / TYPES[type].slots),
       loc: c.location, rot: headingToCanvas(c.location.rotation), rail: false,
     };
@@ -93,8 +93,12 @@ const Vehicles = (() => {
                  : t.Docking && t.Docking !== "TDS_None" ? "docking"
                  : isMoving ? "moving" : "stopped";
     const stops = (t.TimeTable || []).map((s, i) => ({ name: s.StationName, next: i === t.TimeTableIndex }));
+    // FRM lists every car of the consist with its own inventory, so an item's room is the freight cars holding it, 32 slots each
     const grouped = {};
-    for (const car of t.Vehicles || []) for (const i of car.Inventory || []) if (i.Amount > 0) grouped[i.Name] = (grouped[i.Name] || 0) + i.Amount;
+    for (const car of t.Vehicles || []) for (const i of car.Inventory || []) if (i.Amount > 0) {
+      const g = grouped[i.Name] || (grouped[i.Name] = { amount: 0, stack: i.MaxAmount, cars: 0 });
+      g.amount += i.Amount; g.cars++;
+    }
     const cars = t.Vehicles || [];
     const locos = cars.filter(c => /Locomotive/i.test(c.ClassName)).length;
     return {
@@ -104,7 +108,8 @@ const Vehicles = (() => {
       route: stops, nextStop: stops.find(s => s.next)?.name || t.TrainStation || "",
       autopilot: t.Status === "Self-Driving", driver: t.Status === "Manual Driving" ? "(manual)" : "",
       mass: t.TotalMass, payload: t.PayloadMass, maxPayload: t.MaxPayloadMass, power: t.PowerInfo, cars: cars.length, trainStatus: t.Status,
-      items: Object.entries(grouped).map(([name, amount]) => itemOf(name, amount)),
+      items: Object.entries(grouped).map(([name, g]) => { const it = itemOf(name, g.amount);
+        return it.unit ? { ...it, tankM3: g.cars * TYPES.Train.carTankM3 } : { ...it, MaxAmount: g.stack, slots: g.cars * TYPES.Train.carSlots }; }),
       fill: t.MaxPayloadMass ? t.PayloadMass / t.MaxPayloadMass : 0,
       loc: t.location, rot: headingToCanvas(t.location.rotation), rail: true,
     };
@@ -146,7 +151,7 @@ const Vehicles = (() => {
       id, type: "Drone", name: d.Name, status, hovering, error: portStatus, speed, home: d.HomeStation, dest,
       route: stops.map(s => ({ name: s, next: s === dest })), nextStop: dest,
       autopilot: true, driver: "",
-      items: inv.map(i => itemOf(i.Name, i.Amount)),
+      items: inv.map(i => ({ ...itemOf(i.Name, i.Amount), MaxAmount: i.MaxAmount })),
       fill: Math.min(1, inv.reduce((a, i) => a + i.Amount / (i.MaxAmount || i.Amount), 0) / TYPES.Drone.slots),
       loc: d.location, rot: headingToCanvas(d.location.rotation), rail: false, air: true,
     };
@@ -345,10 +350,23 @@ const Vehicles = (() => {
   const stationColor = (kind, s, mv = vmap) => kind && stationKey(mv, kind, s) === "stationBad" ? VEH_COLOR.error : STATION_COLOR[kind];
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
+  // inventory slots of the station containers (wiki): freight platform 48, truck station 48, drone port 18 on each
+  // side (to send / received); a fuel buffer takes one stack; a fluid platform or truck station holds 3,200 m³
+  const STATION_SLOTS = { train: 48, truck: 48, drone: 18, fuel: 1, tankM3: 3200 };
   const stationRows = () => [["truck", truckStations], ["train", trainStations], ["drone", dronePorts]].flatMap(([kind, list]) => list.map(s => {
     const type = kind === "truck" && /Fluid/i.test(s.ClassName) ? "fluid" : kind, sum = {};
-    for (const i of kind === "train" ? (s.CargoInventory || []).flatMap(p => p.Inventory || []) : kind === "drone" ? [...s.InputInventory || [], ...s.OutputInventory || []] : s.Inventory || [])
-      if (i.Amount > 0) sum[i.Name] = (sum[i.Name] || 0) + i.Amount;
+    // keep the room for each item too: slots and tank of every container holding it
+    const add = (inv, slots = 0, tankM3 = 0) => {
+      for (const i of inv || []) if (i.Amount > 0) {
+        const g = sum[i.Name] || (sum[i.Name] = { amount: 0, stack: i.MaxAmount || 0, slots: 0, tankM3: 0 });
+        g.amount += i.Amount; g.stack = i.MaxAmount || g.stack;
+        if (slots) g.slots += slots;
+        if (tankM3 && fluidSet.has(i.Name)) g.tankM3 += tankM3;
+      }
+    };
+    if (kind === "train") for (const p of s.CargoInventory || []) add(p.Inventory, STATION_SLOTS.train, STATION_SLOTS.tankM3);
+    else if (kind === "drone") { add(s.InputInventory, STATION_SLOTS.drone); add(s.OutputInventory, STATION_SLOTS.drone); }
+    else add(s.Inventory, STATION_SLOTS.truck, STATION_SLOTS.tankM3);
     // Its two settings, null where there's none or FRM doesn't report it yet. Both show up by themselves once FRM does:
     //  - mode, whether it loads or unloads. A truck station's LoadMode only says Transferring or Idle for now:
     //    https://github.com/porisius/FicsitRemoteMonitoring/issues/344 asks for LoadMode to say Loading or Unloading and for a
@@ -356,7 +374,10 @@ const Vehicles = (() => {
     //  - replace, a truck station's Replace Differing Fuel. FRM doesn't send it yet; ForceVehicleFuelType is the name asked
     //    for in https://github.com/porisius/FicsitRemoteMonitoring/issues/343 (here and in fuelSwap(), should it get another)
     const modes = kind === "truck" ? [s.LoadMode] : kind === "train" ? (s.CargoInventory || []).map(p => p.LoadingMode) : [];
-    return { id: s.ID, kind, s, type, items: Object.entries(sum).sort((a, b) => b[1] - a[1]).map(([name, amount]) => itemOf(name, amount)),
+    return { id: s.ID, kind, s, type, items: Object.entries(sum).sort((a, b) => b[1].amount - a[1].amount).map(([name, g]) => {
+        const it = itemOf(name, g.amount);
+        return { ...it, MaxAmount: g.stack, slots: g.slots, tankM3: it.unit ? g.tankM3 || undefined : undefined };
+      }),
       mode: ["Load", "Unload"].filter(m => modes.some(x => String(x).startsWith(m))).join(" + ") || null,
       replace: kind === "truck" && typeof s.ForceVehicleFuelType === "boolean" ? (s.ForceVehicleFuelType ? "On" : "Off") : null,
       fuel: kind === "train" ? null : (s.FuelInventory || []).filter(f => f.Amount > 0),
@@ -435,10 +456,13 @@ const Vehicles = (() => {
   const setting = x => x || NA, unset = r => r.kind === "truck" ? "Not reported" : "No such setting";
   const rowOf = s => stTable.rows?.find(r => r.id === s.ID);
   const stationPop = (r, body) => Pop.head(r.s.Name, { id: shortId(r.id), sub: ST_TYPES[r.type].toLowerCase(), status: r.status, color: VEH_STATUS_COLOR[r.st] }) + body;
-  // what a station holds, with how fast each item changes
+  // what a station holds, with how fast each item changes and the room for it in the container (or containers) holding it
   const holds = (r, max) => !r.items.length ? Pop.note("empty") : r.items.slice(0, max).map(i => { const f = flowOf(r, i);
-    return Pop.item(i.name, `${fmtNum(i.amount)}${i.unit ? Pop.unit(i.unit) : ""}${f ? Pop.unit("· " + f) : ""}`); }).join("") + (r.items.length > max ? Pop.note(`+${r.items.length - max} more`) : "");
-  const stationFuel = r => !r.fuel ? "" : Pop.row("Fuel", r.fuel.length ? r.fuel.map(f => `<span>${icon(f.Name, "icon sm")}${esc(cargoItemText(itemOf(f.Name, f.Amount)))}</span>`).join(" ") : `<span class="muted">none</span>`) +
+    const fluid = !!i.unit, stack = i.MaxAmount, fit = i.slots ?? 0;
+    const cap = fluid ? (i.tankM3 || (fit === 1 && stack >= 1 ? stack : 0)) : (fit && stack >= 1 ? fit * stack : 0);
+    const amount = fmtNum(i.amount, fluid && i.amount < 10 ? 1 : 0);
+    return Pop.item(i.name, `${amount}${cap ? Pop.unit(`/ ${fmtNum(cap)}${fluid ? " m³" : ""}`) : fluid ? Pop.unit("m³") : ""}${f ? Pop.unit("· " + f) : ""}`); }).join("") + (r.items.length > max ? Pop.note(`+${r.items.length - max} more`) : "");
+  const stationFuel = r => !r.fuel ? "" : (r.fuel.length ? Pop.sec("Fuel") + Pop.items(r.fuel, { slots: STATION_SLOTS.fuel }) : Pop.row("Fuel", `<span class="muted">none</span>`)) +
     (r.replace ? Pop.row("Replace fuel", r.replace) : "");
   const swapRows = r => { const vs = swapsAt(r);
     return vs.length ? Pop.note(`⚠ ${SWAP} for ${esc(vs.map(vehicleName).join(", "))}: other stations on ${vs.length === 1 ? "its route stock" : "their routes stock"} another fuel.`, "warn-text") + Pop.note(SWAP_WHY) : ""; };
@@ -460,7 +484,7 @@ const Vehicles = (() => {
     const { name, rate, note } = fuelDetails(v), swap = fuelSwap(v);
     return Pop.head(vehicleName(v), { id: shortId(v.id), sub: "fuel", status: swap && SWAP, color: "var(--warn)" }) +
       (swap ? Pop.note("⚠ Stations on its route stock different fuels.", "warn-text") + Pop.note(SWAP_WHY) : "") +
-      Pop.sec(v.air ? "At its home port" : "In the vehicle") + (v.fuel ? Pop.items(v.fuel, { empty: v.hasFuel === false ? "out of fuel" : "none" }) : name ? Pop.item(name, "") : "") +
+      Pop.sec(v.air ? "At its home port" : "In the vehicle") + (v.fuel ? Pop.items(v.fuel, { empty: v.hasFuel === false ? "out of fuel" : "none", slots: 1 }) : name ? Pop.item(name, "") : "") +
       (rate == null ? "" : Pop.row("Burning", `~${fuelNumber(rate)}${Pop.unit("/min")}`)) + Pop.note(esc(note)) + (v.rail || v.type === "Factory Cart" ? "" : stopsPop(v));
   }
   const routePop = v => v.route === null ? Pop.note(`Stock FRM reports every route as the placeholder "PathName".`) : v.route.length &&
@@ -810,8 +834,8 @@ const Vehicles = (() => {
       const mode = stationOff(s) ? "No power" : truckBusy(s), swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
       return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: VEH_STATUS_COLOR[mode === "No power" ? "error" : mode === "Idle" ? "stopped" : "docking"] }) + stationWhy(kind, s) +
         Pop.sec("Station") + (s.StationStatus ? Pop.row("Status", esc(s.StationStatus)) : "") + dockRow + stationPower(s) +
-        Pop.sec("Inventory") + Pop.items(s.Inventory, { max: 10 }) +
-        ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Fuel for trucks") + Pop.items(s.FuelInventory) +
+        Pop.sec("Inventory") + Pop.items(s.Inventory, { max: 10, slots: STATION_SLOTS.truck, tankM3: STATION_SLOTS.tankM3 }) +
+        ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Fuel for trucks") + Pop.items(s.FuelInventory, { slots: STATION_SLOTS.fuel }) +
           (swaps.length ? Pop.note(`⚠ ${SWAP} for ${esc(swaps.map(vehicleName).join(", "))}: other stations on ${swaps.length === 1 ? "its route stock" : "their routes stock"} another fuel`, "warn-text") : "") : "") + Pop.where(s.location);
     }
     if (kind === "train") {
@@ -819,14 +843,14 @@ const Vehicles = (() => {
       return Pop.head(s.Name, { id: shortId(s.ID), sub: "train station", status: off ? "No power" : `${plats.length} platform${plats.length === 1 ? "" : "s"}`, color: off ? VEH_STATUS_COLOR.error : STATION_COLOR.train }) + off +
         Pop.sec("Station") + dockRow + stationPower(s) +
         (plats.map((pl, i) => Pop.sec(`Platform ${i + 1} · ${pl.LoadingMode || pl.Name || "freight"}${pl.DockingStatus && !/None/.test(pl.DockingStatus) ? " · " + pl.DockingStatus : ""}`) +
-          Pop.items(pl.Inventory, { max: 6 })).join("") || Pop.note("no freight platforms")) + Pop.where(s.location);
+          Pop.items(pl.Inventory, { max: 6, slots: STATION_SLOTS.train, tankM3: STATION_SLOTS.tankM3 })).join("") || Pop.note("no freight platforms")) + Pop.where(s.location);
     }
     const dest = paired(s) ? esc(s.PairedStation) : lonePort(s) ? `<span class="warn-text">not paired</span>` : "none (other ports fly here)";
     const port = portState(s);
     return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: port.text, color: VEH_STATUS_COLOR[port.st] }) + stationWhy(kind, s) +
       Pop.sec("Port") + portDrones(s, port) + Pop.row("Paired with", dest) + stationPower(s) +
-      ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Batteries / fuel") + Pop.items(s.FuelInventory) : "") +
-      Pop.sec("To send") + Pop.items(s.InputInventory) + Pop.sec("Received") + Pop.items(s.OutputInventory) + Pop.where(s.location);
+      ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Batteries / fuel") + Pop.items(s.FuelInventory, { slots: STATION_SLOTS.fuel }) : "") +
+      Pop.sec("To send") + Pop.items(s.InputInventory, { slots: STATION_SLOTS.drone }) + Pop.sec("Received") + Pop.items(s.OutputInventory, { slots: STATION_SLOTS.drone }) + Pop.where(s.location);
   }
   function vehiclePop(v) {
     const near = v.loc ? nearestStation(v) : null, stops = v.route || [];
@@ -840,9 +864,9 @@ const Vehicles = (() => {
       (stops.length ? Pop.sec(`Route · ${stops.length} stop${stops.length === 1 ? "" : "s"}`) +
         stops.slice(0, 6).map((r, i) => Pop.row(`${i + 1}. ${esc(r.name)}`, r.next ? `<span style="color:var(--accent)">next</span>` : "")).join("") +
         (stops.length > 6 ? Pop.note(`+${stops.length - 6} more`) : "") : "") +
-      Pop.sec(`Cargo · ${fmtNum(v.fill * 100)}% full`) + Pop.items(v.items, { max: 8 }) +
+      Pop.sec(`Cargo · ${fmtNum(v.fill * 100)}% full`) + Pop.items(v.items, { max: 8, slots: TYPES[v.type]?.slots, tankM3: TYPES[v.type]?.tankM3 }) +
       (v.mass ? Pop.row("Weight", `${fmtNum(v.mass / 1000)}${Pop.unit(`t · payload ${fmtNum(v.payload / 1000)} of ${fmtNum(v.maxPayload / 1000)} t`)}`) : "") +
-      (v.fuel ? Pop.sec("Fuel") + Pop.items(v.fuel, { empty: v.hasFuel === false ? "out of fuel" : "none" }) +
+      (v.fuel ? Pop.sec("Fuel") + Pop.items(v.fuel, { empty: v.hasFuel === false ? "out of fuel" : "none", slots: 1 }) +
         (fuelSwap(v) ? Pop.note(`⚠ ${SWAP}: ${esc(swapText(fuelSwap(v)))}`, "warn-text") : "") : "") +
       (v.power ? Pop.sec("Power") + Pop.row("Drawing", Pop.mw(v.power.PowerConsumed || 0, v.power.MaxPowerConsumed)) : "") +
       Pop.where(v.loc);

@@ -305,16 +305,21 @@ const Power = (() => {
   function genPop(raw) {
     const g = fromGen(raw), st = G_STATUS[g.status], fuelLeft = g.fuel && g.burn > 0 ? g.fuel.Amount / g.burn : null;
     const grid = groups.find(x => x.CircuitGroupID === g.pi?.CircuitGroupID);
+    const fuelFluid = g.fuel && fluidSet.has(g.fuel.Name), fuelAmt = g.fuel ? fmtNum(g.fuel.Amount, fuelFluid ? 1 : 0) : "";
+    const sup = g.sup && (raw.FuelInventory || []).find(f => f.Name === g.sup.Name);
+    const supAmt = g.sup ? (g.sup.Capacity > 0 ? g.sup.Amount : sup?.Amount) : null;
+    const supCap = g.sup ? (g.sup.Capacity > 0 ? g.sup.Capacity : sup?.MaxAmount) : null;
+    const supTank = g.water != null ? (supAmt != null && supCap ? `${fmtNum(supAmt, supAmt < 10 ? 1 : 0)}${Pop.unit(`/ ${fmtNum(supCap)} m³`)} <small>(${pct(g.water)})</small>` : pct(g.water)) : "";
     return Pop.head(g.type, { id: shortId(g.id), sub: grid ? `on ${esc(gridName(grid))}` : "generator", status: st.label, color: st.color }) + genWhy(g) +
       Pop.sec("Output") + Pop.row("Making", `${fmtNum(g.out, g.out < 10 ? 1 : 0)}${Pop.unit(`of ${fmtNum(g.cap)} MW`)}`) +
       Pop.row("Load", pct(g.cap ? g.out / g.cap * 100 : 0)) +
       Pop.row("Clock", `${pct(g.clock)}${g.shards ? Pop.unit(`· ${g.shards} shard${g.shards > 1 ? "s" : ""}`) : ""}`) +
-      (g.fuel ? Pop.sec("Fuel") + Pop.item(g.fuel.Name, `${fmtNum(g.fuel.Amount)}${g.fuel.MaxAmount ? Pop.unit("/ " + fmtNum(g.fuel.MaxAmount)) : ""}`) +
+      (g.fuel ? Pop.sec("Fuel") + Pop.item(g.fuel.Name, `${fuelAmt}${g.fuel.MaxAmount ? Pop.unit(`/ ${fmtNum(g.fuel.MaxAmount)}${fuelFluid ? " m³" : ""}`) : fuelFluid ? Pop.unit("m³") : ""}`) +
         Pop.row("Burning", `${fmtRate(g.burn)}${Pop.unit("/min")}`) + (fuelLeft != null ? Pop.row("Lasts", fuelLeft < 90 ? `${fmtNum(fuelLeft)}${Pop.unit("min")}` : `${fmtNum(fuelLeft / 60, 1)}${Pop.unit("h")}`) : "") : "") +
       (g.sup ? Pop.sec(g.sup.Name) + Pop.row("Using", `${fmtRate(g.sup.CurrentConsumed || 0)}${Pop.unit(`of ${fmtRate(g.sup.MaxConsumed || 0)} m³/min`)}`) +
-        (g.water != null ? Pop.row("Tank", pct(g.water)) : "") : "") +
+        (g.water != null ? Pop.row("Tank", supTank) : "") : "") +
       (/GeneratorNuclear/i.test(raw.ClassName || "") ? Pop.sec("Waste") +
-        (Array.isArray(raw.WasteInventory) ? Pop.items(raw.WasteInventory) : Pop.note("not reported by FRM")) : "") +
+        (Array.isArray(raw.WasteInventory) ? Pop.items(raw.WasteInventory, { slots: 1 }) : Pop.note("not reported by FRM")) : "") +
       Pop.gridWhere(g.pi?.CircuitID, raw.location);
   }
   // anything else that uses power
@@ -760,7 +765,7 @@ const Power = (() => {
                   : `${r.feed.names.map(n => n[0]).join(" ")} ${r.ctrl.names.map(n => n[0]).join(" ")}` }, title: "Generators: fuel and water. Switches: what they're fed from → what they control",
         val: r => r.kind === "gen" ? (r.fuel ? r.fuel.Amount : -1) : r.ctrl.users.length,
         cell: r => r.kind === "gen"
-          ? (r.fuel ? `<span class="with-icon">${icon(r.fuel.Name, "icon sm")}<span>${fmtRate(r.fuel.Amount)} ${esc(r.fuel.Name)}${r.burn ? ` · burning ${fmtRate(r.burn)}/min` : ""}${r.sup ? `<br><span class="muted sub">water ${pct(r.water)} · ${fmtRate(r.sup.CurrentConsumed)} m³/min</span>` : ""}</span></span>` : `<span class="muted">–</span>`)
+          ? (r.fuel ? `<span class="with-icon">${icon(r.fuel.Name, "icon sm")}<span>${fmtRate(r.fuel.Amount)}${fluidSet.has(r.fuel.Name) ? " m³" : ""} ${esc(r.fuel.Name)}${r.burn ? ` · burning ${fmtRate(r.burn)}/min` : ""}${r.sup ? `<br><span class="muted sub">water ${pct(r.water)} · ${fmtRate(r.sup.CurrentConsumed)} m³/min</span>` : ""}</span></span>` : `<span class="muted">–</span>`)
           : `<span class="sw-feed">fed from: ${sideText(r.feed).replace(/<br>/g, ", ")}</span><br><span class="sw-ctrl">controls: ${sideText(r.ctrl).replace(/<br>/g, ", ")}</span>`,
         tip: r => r.kind === "sw" && switchPop(r) },
       { key: "prio", label: "Clock · priority", minW: 92,
