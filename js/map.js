@@ -1541,7 +1541,10 @@ class MapView {
     if (!f || this.following?.id === f.id || !r.width) return;
     const p = f.layer && this.points[f.layer]?.find(q => q.id === f.id);
     const pos = !p && this.opts.followPos?.(f.id);   // what the tab draws itself (the Vehicles tab's own vehicles)
-    if (!p && !pos) return;
+    if (!p && !pos) {   // its layer is off here, and nothing is fetched for one that is: on, so it can come (once: it's the user's to switch off again)
+      if (this.awaits !== f) { this.awaits = f; if (this.layers.some(l => l.key === f.layer && !l.on)) this.setLayers({ [f.layer]: true }); }
+      return;
+    }
     if (p) {
       if (!this.layers.find(l => l.key === f.layer)?.on) this.setLayers({ [f.layer]: true });
       this.following = this.startFollow(p, r, null);
