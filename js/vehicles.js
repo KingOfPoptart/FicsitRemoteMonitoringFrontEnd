@@ -474,6 +474,7 @@ const Vehicles = (() => {
     if (selSt && !rows.some(r => r.id === selSt)) { selSt = null; table.relate(); }   // gone, and its list of vehicles with it
     link(); sampleFlow(rows);
     table.render(vehicles); stTable.render(rows);
+    syncNetFocus();
     shownSt = new Set(stTable.filtered.map(r => r.id));
     vmap?.noteHidden(visible().length + shownSt.size, vehicles.length + rows.length, "vehicles and stations", "the tables'", () => { table.clearFilters(); stTable.clearFilters(); });
     // (how many of them are the selection's, once its filter is taken off: while it's on, they're all the table lists)
@@ -497,6 +498,14 @@ const Vehicles = (() => {
       onPick(t.el, ROWS, ({ dataset: d }) => d.st ? pick(d.st, false, true) : pick(d.id));
     }
   }
+  const stationNetIds = s => [s.ID, ...(s.CargoInventory || []).map(p => p.ID)].filter(id => id != null);
+  const stationCircuits = s => [s.PowerInfo?.CircuitID, ...(s.CargoInventory || []).map(p => p.PowerInfo?.CircuitID)].filter(c => c != null && c >= 0);
+  function syncNetFocus() {
+    if (!vmap) return;
+    const r = selSt && stTable?.rows?.find(x => x.id === selSt);
+    vmap.setNetFocus(r ? NetFocus.buildings(stationNetIds(r.s), stationCircuits(r.s))
+      : selId ? NetFocus.buildings([]) : null);   // a vehicle touches no belt, pipe or power network
+  }
   // select a vehicle, or a station (null: nothing): its row and marker stand out. A vehicle: what's off its route fades
   function select(id, st = null) {
     if (vmap.following?.id === selId) vmap.stopFollow();   // the map was following the one that's no longer selected
@@ -506,7 +515,7 @@ const Vehicles = (() => {
     if (v) stTable.relate({ test: x => stopsAt({ id }, x.id), html: `${typeImg(v.type, v.golden)}<b>${esc(vehicleName(v))}</b>` });
     else if (r) table.relate({ test: x => stopsAt(x, st), html: `${icon(ST_TYPES[r.type], "icon sm")}<b>${esc(r.s.Name)}</b>` });
     else { table.relate(); stTable.relate(); }
-    renderTable(); vmap.draw();
+    renderTable(); syncNetFocus(); vmap.draw();
   }
   // a row or marker was clicked. A double click puts it in the middle of the map (a vehicle is followed), a triple click zooms in on it too
   function pick(id, fromMap = false, station = false) {
@@ -711,6 +720,7 @@ const Vehicles = (() => {
     vmap = new MapView($("vehMap"), {
       storeKey: "vt.layers", animate: () => mapMoving(), fitLabel: "Fit vehicles",
       layerMenu: true, drawsNetwork: true, world: { replaces: ["veh"] },   // its own vehicles (per type) instead of the shared arrows
+      followPos: id => { const m = motion.get(id); return m && (() => interp(m, performance.now())); },   // a vehicle followed from another map: where it's drawn here
       // a layer per vehicle type (picture + count), then the transport network; every other kind of thing is in the Layers menu, off
       layers: [...Object.keys(TYPES).map(t => ({ key: "v:" + t, group: "Vehicles", label: t, swatchHtml: typeImg(t),
                 legend: "vehicles", count: () => vehicles.filter(v => v.type === t).length })), ...networkLayers()],
@@ -923,7 +933,21 @@ const Vehicles = (() => {
     for (const p of shown) stroke(p.pts, p.cart ? PATH_COLOR.cart : PATH_COLOR.vehicle, pw);
     if (on("rails")) {   // two-tone so track reads differently from roads; casings first to avoid seams
       for (const r of rails) stroke(r.pts, "rgba(13,16,19,.8)", w + 3 * k);
-      rails.forEach((r, i) => stroke(r.pts, focus.rail != null && railNet.of(i) !== focus.rail ? "rgba(195,156,247,.2)" : "rgba(195,156,247,.85)", Math.max(1, w - 0.5)));
+      const railFaded = i => focus.rail != null ? railNet.of(i) !== focus.rail : !!focus.fadeRail;
+      rails.forEach((r, i) => stroke(r.pts, railFaded(i) ? "rgba(195,156,247,.2)" : "rgba(195,156,247,.85)", Math.max(1, w - 0.5)));
+      // Selected or hovered track network: an orange halo outside the casing, with the rails' lavender and dark casing repainted inside
+      const outlineRail = (id, alpha) => {
+        if (id == null || !railNet) return;
+        const segs = rails.filter((r, i) => railNet.of(i) === id);
+        if (!segs.length) return;
+        strokeNetworkOutline(mv, () => { for (const r of segs) r.pts.forEach((q, i) => {
+          const s = mv.toScreen(worldToImg(q.x, q.y)); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y);
+        }); }, w + 3 * k, alpha);
+        for (const r of segs) stroke(r.pts, "rgba(13,16,19,.8)", w + 3 * k);
+        for (const r of segs) stroke(r.pts, "rgba(195,156,247,.85)", Math.max(1, w - 0.5));
+      };
+      outlineRail(focus.rail, 1);
+      if (focus.railHover != null && focus.railHover !== focus.rail) outlineRail(focus.railHover, 0.5);
     }
     const isLink = focus.link || (() => false), skip = focus.own || (() => false);
     if (on("droneRoutes") || focus.link) {
@@ -942,8 +966,10 @@ const Vehicles = (() => {
     // each station type is its own layer, and the ones with a problem are red (a layer too, see stationKey);
     // label priority when names collide: train, then truck, then drone
     for (const [kind, list, label] of [["train", trainStations, "#e2d4fb"], ["truck", truckStations, "#ffffff"], ["drone", dronePorts, "#fde2f0"]])
-      if (lit(mv, STATION_LAYER[kind])) for (const s of list) if (!skip(s) && on(stationKey(mv, kind, s))) drawStation(mv, s, stationColor(kind, s, mv), label, focus.fade?.(s));
+      if (lit(mv, STATION_LAYER[kind])) for (const s of list) if (!skip(s) && on(stationKey(mv, kind, s))) drawStation(mv, s, stationColor(kind, s, mv), label, focus.fade?.(s, kind));
   }
+
+  const railAt = loc => loc && railNet ? railNet.at(loc) : null;
 
   // called by the shared map each frame, after it has drawn the map image
   function draw(now) {
@@ -957,8 +983,14 @@ const Vehicles = (() => {
     const ownStop = isStop(focusV, focusStops);   // left out of the network: drawn highlighted below, or hidden by the Stations table's filters
     // the stations that share a vehicle with the hovered or the selected station (-> whether that's the selected one)
     const linked = new Map([hoverSt, selSt].flatMap(st => (sVehicles.get(st) || []).flatMap(v => vStops.get(v.id).map(x => [x.s, st === selSt]))));
-    drawNetwork(vmap, k => layers[k], { own: s => ownStop?.(s) || linked.has(s) || s.ID === hoverSt || s.ID === selSt || (shownSt && !shownSt.has(s.ID)), link: isLink(focusV, focusStops),
-      fade: onRoute && (s => !onRoute(s)), fadeLink: ownLink && (l => !ownLink(l)), rail: selV?.rail ? selV.net ??= railNet?.at(selV.loc) : null });
+    const railOf = v => v?.rail ? (v.net ??= railAt(v.loc)) : null, stRail = id => { const r = id && rowOf({ ID: id }); return r?.kind === "train" ? railAt(r.s.location) : null; };
+    const selRail = railOf(selV) ?? stRail(selSt), hoverV = vehicles.find(v => v.id === hoverId), hoverRail = railOf(hoverV) ?? stRail(hoverSt);
+    const selStRow = selSt && stTable.rows?.find(r => r.id === selSt);
+    const stLink = selStRow?.kind === "drone" ? l => l.names.includes(selStRow.s.Name) : null;   // a selected drone port keeps its paired route
+    const focusLink = isLink(focusV, focusStops) || stLink;
+    const fadeLink = ownLink ? (l => !ownLink(l)) : stLink ? (l => !stLink(l)) : selV || selSt ? (() => true) : null;
+    drawNetwork(vmap, k => layers[k], { own: s => ownStop?.(s) || linked.has(s) || s.ID === hoverSt || s.ID === selSt || (shownSt && !shownSt.has(s.ID)), link: focusLink,
+      fade: onRoute && (s => !onRoute(s)), fadeLink, rail: selRail, fadeRail: !selRail && !!(selV || selSt), railHover: hoverRail });
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
       const { kind } = stopsFor(focusV), at = vStops.get(focusV.id) || [];
@@ -1052,5 +1084,5 @@ const Vehicles = (() => {
     get dronePorts() { return dronePorts; },
     stationStatus, stationListeners,
     TYPES, STATUS_LABEL, statusLabel, typeImg, fromWheeled, fromTrain, fromDrone, setDronePorts, vehicleName, vehiclePop, vehicleProblem, fuelSwap,
-    networkLayers, drawNetwork, stationAt, stationPopHtml, hasNetworkData: () => !!(paths.length || rails.length || truckStations.length) };
+    networkLayers, drawNetwork, railAt, stationAt, stationPopHtml, hasNetworkData: () => !!(paths.length || rails.length || truckStations.length) };
 })();

@@ -242,6 +242,7 @@ const Progression = (() => {
     const ring = a => COLLECTIBLES.find(c => c.name === a.Name)?.color || (a.Exploited ? "#5fcf80" : "#ffffff");
     map.setEmphasis(new Map(all.filter(a => ui.node.includes(a.Name)).map(a => [a.ID, ring(a)])),
                     new Map(all.filter(a => a.Name === preview && !ui.node.includes(preview)).map(a => [a.ID, "#fa9549"])));
+    map.setNetFocus(ui.node.length ? NetFocus.buildings([]) : null);
   }
   function setPreview(name) { if (name !== preview) { preview = name; emphasize(); } }
 
