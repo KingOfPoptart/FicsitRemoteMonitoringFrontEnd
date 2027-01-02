@@ -1382,26 +1382,38 @@ class MapView {
     if (!this.fitted && MapView.pending?.tab !== this.tab && this.canvas.clientWidth && this.framePoints().length) this.fit();
     this.draw();
   }
-  // the belt / pipe under the cursor (image coords), among the ones this map shows; null if none within ~7 px
+  // the belt / pipe under the cursor (image coords), among the ones this map shows; null if none within ~7 px.
+  // A visible bottleneck is drawn over the other lines, so it also wins the hit anywhere in that band; distance
+  // decides between bottlenecks and between the ordinary pieces underneath.
   nearestSegment(ix, iy) {
     const tol = 7 / this.view.s, keep = this.opts.logistics;
-    let best = null, bd = tol, bestKey = null;
-    for (const [kind, list] of [["belt", Logistics.belts], ["pipe", Logistics.pipes]]) for (const b of list) {
-      if (!this.isOn(kind + b.t) || !keep(b)) continue;
-      const ip = b.ip || (b.ip = b.pts.map(([x, y]) => worldToImg(x, y)));
-      const bx = b.bx || (b.bx = ip.reduce((a, q) => [Math.min(a[0], q.x), Math.min(a[1], q.y), Math.max(a[2], q.x), Math.max(a[3], q.y)], [1e9, 1e9, -1e9, -1e9]));
-      if (ix < bx[0] - tol || ix > bx[2] + tol || iy < bx[1] - tol || iy > bx[3] + tol) continue;
-      for (let i = 1; i < ip.length; i++) {
-        const a = ip[i - 1], c = ip[i], dx = c.x - a.x, dy = c.y - a.y, L = dx * dx + dy * dy;
-        const t = L ? Math.max(0, Math.min(1, ((ix - a.x) * dx + (iy - a.y) * dy) / L)) : 0;
-        const d = Math.hypot(ix - (a.x + t * dx), iy - (a.y + t * dy));
-        if (d < bd) { bd = d; best = b; bestKey = kind + b.t; }
+    let best = null, bd = tol, bestKey = null, bestRank = 2;
+    const take = (d, rank, b, key) => {
+      if (d >= tol || rank > bestRank || rank === bestRank && d >= bd) return;
+      bd = d; best = b; bestKey = key; bestRank = rank;
+    };
+    for (const [kind, list] of [["belt", Logistics.belts], ["pipe", Logistics.pipes]]) {
+      const bnOn = this.isOn(kind + "bn");
+      for (const b of list) {
+        if (!this.isOn(kind + b.t) || !keep(b)) continue;
+        const rank = b.bn && bnOn ? 0 : 1;
+        const ip = b.ip || (b.ip = b.pts.map(([x, y]) => worldToImg(x, y)));
+        const bx = b.bx || (b.bx = ip.reduce((a, q) => [Math.min(a[0], q.x), Math.min(a[1], q.y), Math.max(a[2], q.x), Math.max(a[3], q.y)], [1e9, 1e9, -1e9, -1e9]));
+        if (ix < bx[0] - tol || ix > bx[2] + tol || iy < bx[1] - tol || iy > bx[3] + tol) continue;
+        for (let i = 1; i < ip.length; i++) {
+          const a = ip[i - 1], c = ip[i], dx = c.x - a.x, dy = c.y - a.y, L = dx * dx + dy * dy;
+          const t = L ? Math.max(0, Math.min(1, ((ix - a.x) * dx + (iy - a.y) * dy) / L)) : 0;
+          take(Math.hypot(ix - (a.x + t * dx), iy - (a.y + t * dy)), rank, b, kind + b.t);
+        }
       }
     }
-    if (this.isOn("lifts")) for (const l of Logistics.lifts) {   // a lift marker wins over the belt under it
-      if (!keep(l)) continue;
-      const q = l.ip || (l.ip = worldToImg(l.x, l.y)), d = Math.hypot(ix - q.x, iy - q.y) * 0.5;
-      if (d < bd) { bd = d; best = l; bestKey = "lifts"; }
+    if (this.isOn("lifts")) {   // a lift marker wins over the belt under it
+      const bnOn = this.isOn("beltbn");
+      for (const l of Logistics.lifts) {
+        if (!keep(l)) continue;
+        const q = l.ip || (l.ip = worldToImg(l.x, l.y));
+        take(Math.hypot(ix - q.x, iy - q.y) * 0.5, l.bn && bnOn ? 0 : 1, l, "lifts");
+      }
     }
     return best && { seg: best, d: bd * this.view.s, key: bestKey };   // distance in screen px
   }
